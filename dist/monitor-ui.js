@@ -21,7 +21,10 @@ export function initMonitor({toast}){
     $('#monitor-last-poll').textContent=state.lastPollAt?`最近觀測 ${when(state.lastPollAt)}`:'尚未觀測';
     $('#monitor-status').textContent=state.running?(state.scan?.active?`全市場掃描中・${state.scan.completedBatches} / ${state.scan.totalBatches} 批`:state.error?'監控中・部分資料缺漏':'監控中・等待下一輪掃描'):'已暫停・按開始監控全部上市、上櫃個股';
     $('#monitor-status').classList.toggle('running',state.running&&!state.error);
-    $('#monitor-error').textContent=[clientError,state.error,state.storageError].filter(Boolean).join(' ');
+    $('#monitor-error').textContent=[clientError,state.error,state.storageError,state.automation?.error,state.automation?.storageError].filter(Boolean).join(' ');
+    const automation=state.automation;$('#monitor-auto-start').checked=!!automation?.enabled;$('#monitor-auto-start').disabled=busy;
+    const automaticStatus={checking:'正在確認今日盤中成交',monitoring:'監控中', 'waiting-trade':'等待今日新鮮盤中成交，休市不啟動',retrying:'來源異常，稍後自動重試'};
+    $('#monitor-auto-status').textContent=!automation?.enabled?'開盤自動開始已關閉':automation.pausedToday?'今日已手動暫停；下一交易日恢復待命':`開盤自動開始已啟用 · ${automaticStatus[automation.status]||'等待週一至週五 09:00–13:30 的盤中成交'}${automation.lastStartedAt?' · 最近自動開始 '+when(automation.lastStartedAt):''}`;
     $('#monitor-scope').textContent=state.universe?`全部 ${state.universe.total} 檔：上市 ${state.universe.listed}／上櫃 ${state.universe.otc}（含 TDR，不含 ETF）・清單查詢 ${when(state.universe.fetchedAt)}`:'正在載入上市、上櫃公司清單；開始後不使用自選清單';
     const scan=state.scan;$('#monitor-progress').max=scan?.totalBatches||1;$('#monitor-progress').value=scan?.completedBatches||0;
     $('#monitor-coverage').textContent=scan?`${scan.active?'本輪掃描中':scan.interrupted?'掃描已中止':'本輪已完成'}：${scan.completedBatches}/${scan.totalBatches} 批，回傳 ${scan.received}/${scan.totalStocks} 檔，缺漏 ${scan.missing} 檔，失敗 ${scan.failedBatches} 批`:'等待開始全市場掃描；首次資料僅建立基準';
@@ -57,7 +60,7 @@ export function initMonitor({toast}){
   }
   async function control(action,extra={}){
     if(busy)return;busy=true;revision++;$('#monitor-start').disabled=true;$('#monitor-pause').disabled=true;
-    try{state=await request(action,extra);clientError=null;render();if(action==='start')toast('監控已開始，首次快照只建立基準；新訊號達標後才計數。');if(action==='pause')toast('監控已暫停，紀錄已保留。');if(action==='reset')toast('當日統計已清除。');}
+    try{state=await request(action,extra);clientError=null;render();if(action==='start')toast('監控已開始，首次快照只建立基準；新訊號達標後才計數。');if(action==='pause')toast('監控已暫停，今日不再自動開始；紀錄已保留。');if(action==='reset')toast('當日統計已清除。');if(action==='automation')toast(extra.enabled?'開盤自動開始已啟用，將確認新鮮盤中成交後開始。':'開盤自動開始已關閉；現有監控可另按暫停。');}
     catch(err){clientError=err.message;$('#monitor-error').textContent=err.message;}
     finally{busy=false;if(state)render();}
   }
@@ -65,6 +68,7 @@ export function initMonitor({toast}){
   for(const id of ['#monitor-stock-search','#monitor-market-filter','#monitor-hits-only'])$(id).addEventListener('input',()=>{page=1;renderRanking();});
   $('#monitor-page-prev').onclick=()=>{page--;renderRanking();};$('#monitor-page-next').onclick=()=>{page++;renderRanking();};
   $('#monitor-pause').onclick=()=>control('pause');$('#monitor-clear').onclick=()=>$('#monitor-reset-dialog').showModal();
+  $('#monitor-auto-start').onchange=()=>control('automation',{enabled:$('#monitor-auto-start').checked});
   $('#monitor-confirm-clear').onclick=async()=>{await control('reset');$('#monitor-reset-dialog').close();};
   $('#monitor-filter').onchange=renderEvents;
   $('#monitor-export').onclick=async()=>{

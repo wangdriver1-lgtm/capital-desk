@@ -12,6 +12,7 @@ volume-monitor.json
 paper-trading.json
 users.json
 broker-config.json
+monitor-schedule.json
 *.db
 *.sqlite
 *.sqlite3
