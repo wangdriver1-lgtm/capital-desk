@@ -1,0 +1,14 @@
+export async function initAccountUI(){
+  const $=s=>document.querySelector(s);
+  const redirect=()=>location.assign('/login?next='+encodeURIComponent(location.pathname==='/monitor'?'/monitor':'/'));
+  async function request(path,body){const r=await fetch('/api/auth/'+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Capital-Client':'workspace'}:{},body:body?JSON.stringify(body):undefined});if(r.status===401){redirect();throw Error('登入已到期');}const data=await r.json();if(!r.ok)throw Error(data.error||'登入操作失敗');return data;}
+  const session=await request('session');if(!session.user){redirect();throw Error('請先選擇登入模式');}
+  $('#current-user').textContent=session.user.username;
+  const logout=async()=>{await request('logout',{});location.replace('/login');};
+  $('#logout').onclick=()=>logout().catch(()=>alert('登出失敗，請稍後再試。'));
+  const status=document.createElement('span');status.className='broker-status';status.setAttribute('role','status');$('#current-user').before(status);
+  const check=document.createElement('button');check.className='outline';check.textContent=session.user.role==='broker'?'驗證登入狀態':'登入群益';$('#logout').before(check);
+  async function refresh(){check.disabled=true;try{const result=await request('broker-status');status.textContent=result.loggedIn?'群益帳戶已登入'+(result.connected?' · 行情就緒':' · 行情未就緒'):'群益尚未登入';status.title=[result.message,result.monitorCode!=null?`行情啟動代碼 ${result.monitorCode}`:'',result.connectionCode!=null?`連線代碼 ${result.connectionCode}`:''].filter(Boolean).join('；');}catch(e){status.textContent='無法確認群益登入';status.title=e.message;}finally{check.disabled=false;}}
+  check.onclick=session.user.role==='broker'?refresh:()=>logout().catch(()=>alert('無法切換登入模式，請稍後重試。'));
+  await refresh();const timer=setInterval(()=>{if(!document.hidden)void refresh();},15000);window.addEventListener('pagehide',()=>clearInterval(timer),{once:true});return session.user;
+}

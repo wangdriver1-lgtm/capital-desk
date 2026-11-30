@@ -1,0 +1,37 @@
+import {AuthService} from '../auth.mjs';
+import {authenticatedClient} from './helpers.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import {once} from 'node:events';
+import {createServer} from '../server.mjs';
+import {createMarketData,normalizeQuote,normalizeHistory,validateSymbols} from '../market-data.mjs';
+const row={c:'2330',n:'台積電',ex:'tse',z:'2,215.0000',y:'2350',o:'2340',h:'2350',l:'2215',v:'43951',d:'20261116',t:'13:30:00'};
+const payload={rtcode:'0000',msgArray:[row,{...row,c:'t00',n:'加權指數',z:'41040.08',y:'43675.12'}]};
+const respond=data=>({ok:true,json:async()=>data});
+test('real quote normalizer preserves source time and volume units',()=>{const q=normalizeQuote(row);assert.equal(q.price,2215);assert.equal(q.volume,43951);assert.equal(q.updatedAt,'2026-11-16T13:30:00+08:00');assert.equal(q.reference,2350);});
+test('missing last price never becomes bid, ask, prior close or zero',()=>{const q=normalizeQuote({...row,z:'-',b:'2210',a:'2220',o:'-',v:'0'});assert.equal(q.price,null);assert.equal(q.open,null);assert.equal(q.volume,0);});
+test('invalid symbols and upstream injection are rejected',()=>{for(const input of [[],['../secret'],['2330&x=1'],Array(31).fill('2330'),['otc_2330.tw']])assert.throws(()=>validateSymbols(input));assert.deepEqual(validateSymbols(['2330','0050','2330']),['2330','0050']);});
+test('official daily rows convert ROC dates and preserve gaps',()=>{const data=normalizeHistory({stat:'OK',data:[['115/11/16','52,604,545','0','2,340','2,350','2,215','2,215'],['115/11/17','0','0','--','--','--','--']]});assert.equal(data.length,1);assert.equal(data[0].date,'2026-11-16');assert.equal(data[0].volumeShares,52604545);assert.equal(data[0].close,2215);});
+test('quotes cache, coalesce requests and mark old snapshots on outage',async()=>{let now=Date.parse('2026-11-16T14:00:00Z'),calls=0,fail=false;const market=createMarketData({now:()=>now,fetcher:async()=>{calls++;if(fail)throw Error('offline');return respond(payload);}});const [a,b]=await Promise.all([market.quotes(['2330']),market.quotes(['2330'])]);assert.equal(calls,1);assert.equal(a.quotes[0].price,2215);assert.equal(b.quotes[0].price,2215);assert.equal((await market.quotes(['2330'])).cached,true);now+=31000;fail=true;const stale=await market.quotes(['2330']);assert.equal(stale.stale,true);assert.equal(stale.fetchedAt,a.fetchedAt);assert.equal(stale.quotes[0].updatedAt,a.quotes[0].updatedAt);assert.match(stale.warning,/上次/);await market.quotes(['2330']);assert.equal(calls,2);});
+test('fresh upstream outage and invalid format never return invented prices',async()=>{const market=createMarketData({fetcher:async()=>{throw Error('offline');}});await assert.rejects(market.quotes(['2330']),/公開資料來源/);const malformed=createMarketData({fetcher:async()=>respond({rtcode:'5000',msgArray:[]})});await assert.rejects(malformed.quotes(['2330']),/未回傳有效行情/);});
+test('history merges dated real rows and marks incomplete months',async()=>{let count=0;const market=createMarketData({now:()=>Date.parse('2026-11-16T14:00:00Z'),fetcher:async()=>{count++;if(count===1)throw Error('offline');return respond({stat:'OK',data:[['115/11/16','1000','0','2215','2215','2215','2215']]});}});const r=await market.history('2330');assert.equal(r.points.length,1);assert.equal(r.partial,true);assert.equal(r.points[0].date,'2026-11-16');});
+test('public server is account-free, read-only and restricts local callers',async t=>{
+ const port=18987,market=createMarketData({fetcher:async()=>respond(payload)}),server=createServer({port,market,auth:new AuthService()});server.listen(port,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>server.close(resolve)));const url=`http://127.0.0.1:${port}`;const client=await authenticatedClient(url);
+ const status=await(await client(url+'/api/status')).json();assert.equal(status.authenticationRequired,true);
+ const page=await(await client(url+'/')).text();assert.doesNotMatch(page,/id="order-form"|id="user-id"/);assert.match(page,/免券商帳號/);
+ assert.equal((await client(url+'/monitor')).status,200);assert.equal((await client(url+'/monitor-ui.js')).status,200);
+ const monitorHeaders={'Content-Type':'application/json','X-Capital-Client':'workspace'};
+ assert.equal((await client(url+'/api/monitor/control',{method:'POST',body:'{}'})).status,403);
+ assert.equal((await client(url+'/api/monitor/control',{method:'POST',headers:{...monitorHeaders,Origin:'https://evil.test'},body:'{}'})).status,403);
+ assert.equal((await client(url+'/api/monitor/control',{method:'POST',headers:monitorHeaders,body:JSON.stringify({action:'start',thresholdLots:0,symbols:['2330']})})).status,400);
+ const started=await(await client(url+'/api/monitor/control',{method:'POST',headers:monitorHeaders,body:JSON.stringify({action:'start',thresholdLots:100,symbols:['2330']})})).json();assert.equal(started.running,true);
+ const paused=await(await client(url+'/api/monitor/control',{method:'POST',headers:monitorHeaders,body:JSON.stringify({action:'pause'})})).json();assert.equal(paused.running,false);
+ assert.equal((await(await client(url+'/api/monitor')).json()).config.thresholdLots,100);
+ const quotes=await(await client(url+'/api/quotes?symbols=2330')).json();assert.equal(quotes.quotes[0].price,2215);
+ assert.equal((await client(url+'/api/quotes?symbols=..')).status,400);
+ for(const route of ['/api/login','/api/subscribe','/api/disconnect'])assert.equal((await client(url+route,{method:'POST',body:'{}'})).status,405);
+ assert.equal((await client(url+'/bridge.py')).status,404);
+ const bad=await new Promise((resolve,reject)=>{http.get(url+'/api/status',{headers:{Host:'evil.test'}},res=>{res.resume();resolve(res.statusCode);}).on('error',reject);});assert.equal(bad,403);
+});
+

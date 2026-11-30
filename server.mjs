@@ -1,0 +1,140 @@
+import http from 'node:http';
+import {readFile,mkdir,writeFile,rename} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+import {createMarketData,DEFAULT_SYMBOLS} from './market-data.mjs';
+import {VolumeMonitor} from './volume-monitor.mjs';
+import {BrokerAuthService,SKCOMClient} from './broker-auth.mjs';
+import {PaperTrading} from './paper-trading.mjs';
+const root=path.dirname(fileURLToPath(import.meta.url));
+const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8'};
+const routes={'/':'index.html','/monitor':'index.html','/index.html':'index.html','/style.css':'style.css','/app.js':'app.js','/monitor-ui.js':'monitor-ui.js','/monitor-ranking.js':'monitor-ranking.js','/account-ui.js':'account-ui.js','/paper-ui.js':'paper-ui.js'};
+function json(res,status,body){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(body));}
+export function createServer({port=8787,market=createMarketData(),monitor=new VolumeMonitor(),saveMonitor=async()=>{},initializeAllMarket=false,auth=new BrokerAuthService(),paper=new PaperTrading(),savePaper=async()=>{}}={}){
+  let polling=false,generation=0,saveChain=Promise.resolve(),storageError=null,scanController=null,lastScanStarted=-Infinity;
+  function persist(){const data=structuredClone(monitor.serialize());saveChain=saveChain.then(()=>saveMonitor(data)).then(()=>{storageError=null;},()=>{storageError='紀錄寫入失敗，目前只保留於記憶體。';});return saveChain;}
+  let paperPolling=false,paperSaveChain=Promise.resolve(),paperStorageError=null;
+  function persistPaper(){const data=structuredClone(paper.serialize());paperSaveChain=paperSaveChain.then(()=>savePaper(data)).then(()=>{paperStorageError=null;},()=>{paperStorageError='模擬委託尚未成功寫入硬碟，請保留服務並檢查儲存空間。';});return paperSaveChain;}
+  const paperState=id=>{const observed=monitor.snapshot(0);return {...paper.snapshot(id,observed.counts),monitor:{running:observed.running,thresholdLots:observed.config.thresholdLots,date:observed.date},storageError:paperStorageError};};
+  async function pollPaper(){if(paperPolling)return;paperPolling=true;try{if(paper.expire())await persistPaper();const instruments=paper.instruments();if(instruments.length)await market.allQuotes({instruments,onBatch:batch=>{if(paper.ingest(batch))void persistPaper();}});}catch{paper.error='無法更新模擬交易參考行情，待觸發委託不會使用舊價成交。';}finally{paperPolling=false;}}
+  const paperTimer=setInterval(pollPaper,15000);paperTimer.unref();
+  async function pollMonitor(){
+    if(polling||!monitor.running)return;
+    const interval=monitor.config.scope==='all'?60000:30000;
+    if(Date.now()-lastScanStarted<interval)return;
+    polling=true;lastScanStarted=Date.now();const revision=generation;scanController=new AbortController();
+    try{
+      if(monitor.config.scope==='all'){
+        const universe=await market.universe();
+        if(revision!==generation||!monitor.running)return;
+        monitor.setUniverse(universe);
+        const progress=await market.allQuotes({instruments:monitor.config.instruments,signal:scanController.signal,
+          onBatch:batch=>{if(revision!==generation||!monitor.running)return;const before=monitor.events[0]?.id;monitor.ingest(batch);if(monitor.events[0]?.id!==before)void persist();},
+          onProgress:state=>{if(revision===generation&&monitor.running)monitor.scan=state;}});
+        if(revision===generation&&monitor.running){monitor.error=[universe.stale?'公司清單暫時無法更新，使用上次取得的完整清單。':null,progress.failedBatches?`${progress.failedBatches} 批次查詢失敗，其餘成功資料已處理。`:progress.missing?`${progress.missing} 檔未回傳行情，其餘成功資料已處理。`:null].filter(Boolean).join(' ')||null;await persist();}
+      }else{const quotes=await market.quotes(monitor.config.symbols);if(revision===generation&&monitor.running){monitor.ingest(quotes);await persist();}}
+    }
+    catch(error){if(revision===generation)monitor.fail(error.message);}
+    finally{polling=false;if(revision!==generation&&monitor.running)void pollMonitor();}
+  }
+  const timer=setInterval(pollMonitor,1000);timer.unref();
+  const server=http.createServer(async(req,res)=>{
+    res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'");
+    if(!new Set([`127.0.0.1:${port}`,`localhost:${port}`]).has(req.headers.host)){json(res,403,{error:'只允許本機存取'});return;}
+    const url=new URL(req.url,'http://localhost'),pathname=url.pathname;
+    const user=auth.current(req);
+    const allowedPost=()=>req.headers['x-capital-client']==='workspace'&&String(req.headers['content-type']).startsWith('application/json')&&req.headers['sec-fetch-site']!=='cross-site'&&(!req.headers.origin||new Set([`http://127.0.0.1:${port}`,`http://localhost:${port}`]).has(req.headers.origin));
+    async function bodyJson(){let raw='';for await(const part of req){raw+=part;if(Buffer.byteLength(raw)>8192)throw Error('請求內容過大');}return JSON.parse(raw);}
+    if(pathname.startsWith('/api/auth/')){
+      if(req.headers['sec-fetch-site']==='cross-site'){json(res,403,{error:'不允許跨站讀取'});return;}
+      try{
+        if(req.method==='GET'&&pathname==='/api/auth/session'){json(res,200,{user,needsSetup:auth.needsSetup,provider:auth.provider||'local'});return;}
+        if(req.method==='GET'&&pathname==='/api/auth/broker-status'){json(res,200,auth.status?await auth.status(user):{loggedIn:false,connected:false});return;}
+        if(req.method==='GET'&&pathname==='/api/auth/users'){json(res,200,{users:auth.list(user)});return;}
+        if(req.method!=='POST'||!allowedPost()){json(res,403,{error:'不允許的請求來源'});return;}
+        const body=await bodyJson();
+        if(pathname==='/api/auth/guest'&&auth.guest){auth.logout(req);const account=auth.guest();res.setHeader('Set-Cookie',auth.cookie(auth.issue(account)));json(res,200,{user:account});return;}
+        if(pathname==='/api/auth/logout'){auth.logout(req);res.setHeader('Set-Cookie',auth.clearCookie());json(res,200,{ok:true});return;}
+        if(pathname==='/api/auth/setup'||pathname==='/api/auth/login'){
+          const account=pathname.endsWith('setup')?await auth.createUser(body,{setup:true}):await auth.login(body,req.socket.remoteAddress);
+          auth.logout(req);res.setHeader('Set-Cookie',auth.cookie(auth.issue(account)));json(res,200,{user:account});return;
+        }
+        if(pathname==='/api/auth/users'){const account=await auth.createUser(body,{actor:user});json(res,201,{user:account});return;}
+        json(res,404,{error:'找不到此帳號操作'});return;
+      }catch(error){json(res,error.status||(error instanceof SyntaxError?400:500),{error:error.status?error.message:error instanceof SyntaxError?'請求 JSON 格式不正確':'帳號操作失敗，請稍後重試。'});return;}
+    }
+    const publicAssets={'/login':'login.html','/login.js':'login.js','/auth.css':'auth.css','/style.css':'style.css'};
+    if(publicAssets[pathname]&&['GET','HEAD'].includes(req.method)){
+      const file=publicAssets[pathname],data=await readFile(path.join(root,'dist',file));res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-store'});res.end(req.method==='HEAD'?undefined:data);return;
+    }
+    if(!user){if(['/','/monitor','/index.html'].includes(pathname)){res.writeHead(302,{Location:`/login?next=${encodeURIComponent(pathname==='/monitor'?'/monitor':'/')}`,'Cache-Control':'no-store'});res.end();}else json(res,401,{error:'請先選擇群益登入或公開行情訪客模式。'});return;}
+    if(pathname==='/api/paper/events'&&req.method==='GET'){
+      if(req.headers['sec-fetch-site']==='cross-site'){json(res,403,{error:'不允許跨站讀取'});return;}
+      const code=url.searchParams.get('code'),instrument=paper.snapshot(user.id).watchlist.find(s=>s.code===code);
+      if(!instrument){json(res,404,{error:'請先將此股票加入你的監控卡片。'});return;}
+      const observed=monitor.snapshot(5000);json(res,200,{instrument,date:observed.date,running:observed.running,thresholdLots:observed.config.thresholdLots,events:observed.events.filter(e=>e.code===code),retentionLimit:5000,error:observed.error});return;
+    }
+    if(pathname==='/api/paper'&&req.method==='GET'){if(paper.expire())await persistPaper();json(res,200,paperState(user.id));return;}
+    if(pathname==='/api/paper/control'&&req.method==='POST'){
+      if(!allowedPost()){json(res,403,{error:'不允許的請求來源'});return;}
+      try{const body=await bodyJson();
+        if(body.action==='add'){const universe=await market.universe(),instrument=universe.instruments.find(s=>s.code===String(body.code));if(!instrument)throw Error('請輸入官方清單中的上市／上櫃個股代碼。');paper.add(user.id,instrument);}
+        else if(body.action==='remove')paper.remove(user.id,String(body.code));
+        else if(body.action==='place')paper.place(user.id,body);
+        else if(body.action==='cancel')paper.cancel(user.id,String(body.id));
+        else throw Error('不支援的模擬交易操作。');
+        await persistPaper();json(res,200,paperState(user.id));void pollPaper();return;
+      }catch(error){json(res,400,{error:error instanceof SyntaxError?'請求格式不正確':error.message});return;}
+    }
+    if(req.method==='POST'&&pathname==='/api/monitor/control'){
+      if(req.headers['x-capital-client']!=='workspace'||!String(req.headers['content-type']).startsWith('application/json')||(req.headers.origin&&!new Set([`http://127.0.0.1:${port}`,`http://localhost:${port}`]).has(req.headers.origin))){json(res,403,{error:'不允許的請求來源'});return;}
+      try{
+        let raw='';for await(const part of req){raw+=part;if(Buffer.byteLength(raw)>8192)throw Error('請求內容過大');}
+        const body=JSON.parse(raw);
+        if(body.action==='start'){
+          if(body.scope==='all'){
+            const universe=await market.universe();
+            monitor.start({thresholdLots:body.thresholdLots,scope:'all',instruments:universe.instruments});monitor.setUniverse(universe);
+          }else monitor.start(body);
+          generation++;scanController?.abort();lastScanStarted=-Infinity;
+        }
+        else if(body.action==='pause'){monitor.stop();generation++;scanController?.abort();}
+        else if(body.action==='reset'){monitor.resetToday();}
+        else throw Error('不支援的監控操作');
+        await persist();json(res,200,{...monitor.snapshot(),storageError});
+        if(body.action==='start')void pollMonitor();return;
+      }catch(error){json(res,400,{error:error instanceof SyntaxError?'請求 JSON 格式不正確':error.message});return;}
+    }
+    if(!['GET','HEAD'].includes(req.method)){json(res,405,{error:'此看盤服務不接受券商登入或下單。'});return;}
+    if(req.headers['sec-fetch-site']==='cross-site'){json(res,403,{error:'不允許跨站讀取'});return;}
+    try{
+      if(pathname==='/api/status'){json(res,200,{service:'capital-public-market',authenticationRequired:true,refreshSeconds:30});return;}
+      if(pathname==='/api/monitor'){json(res,200,{...monitor.snapshot(url.searchParams.get('export')==='1'?5000:300),storageError});return;}
+      if(pathname==='/api/quotes'){const symbols=url.searchParams.has('symbols')?url.searchParams.get('symbols').split(','):DEFAULT_SYMBOLS;json(res,200,await market.quotes(symbols));return;}
+      if(pathname==='/api/history'){json(res,200,await market.history(url.searchParams.get('symbol')||''));return;}
+      if(!routes[pathname]){json(res,404,{error:'找不到此頁面或 API'});return;}
+      const file=routes[pathname],data=await readFile(path.join(root,'dist',file));
+      res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-store'});res.end(req.method==='HEAD'?undefined:data);
+    }catch(err){json(res,/代碼|1–30/.test(err.message)?400:502,{error:err.message});}
+  });
+  server.on('close',()=>{clearInterval(timer);clearInterval(paperTimer);generation++;scanController?.abort();auth.close?.();});
+  if(initializeAllMarket)server.on('listening',()=>{void market.universe().then(universe=>{if(!monitor.running){monitor.setUniverse(universe);void persist();}}).catch(()=>monitor.fail('全市場公司清單載入失敗，請檢查來源後再開始監控。'));});
+  return server;
+}
+if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  const dataDirectory=path.join(root,'.data'),dataFile=path.join(dataDirectory,'volume-monitor.json');
+  let saved=null;try{saved=JSON.parse(await readFile(dataFile,'utf8'));}catch(error){if(error.code!=='ENOENT')process.stderr.write('Monitor history could not be read; check .data/volume-monitor.json.\n');}
+  const saveMonitor=async data=>{await mkdir(dataDirectory,{recursive:true});await writeFile(dataFile+'.tmp',JSON.stringify(data),'utf8');await rename(dataFile+'.tmp',dataFile);};
+  let brokerConfig={};
+  try{brokerConfig=JSON.parse(await readFile(path.join(dataDirectory,'broker-config.json'),'utf8'));}catch(error){if(error.code!=='ENOENT')throw Error('群益元件路徑設定無法讀取，請檢查 .data/broker-config.json。');}
+  const auth=new BrokerAuthService({clientFactory:()=>new SKCOMClient({python:process.env.CAPITAL_PYTHON||brokerConfig.python,dll:process.env.SKCOM_DLL||brokerConfig.dll})});
+  const paperFile=path.join(dataDirectory,'paper-trading.json');let savedPaper=null;
+  try{savedPaper=JSON.parse(await readFile(paperFile,'utf8'));}catch(error){if(error.code!=='ENOENT')throw Error('模擬委託資料無法讀取，服務不會清除原紀錄。');}
+  const savePaper=async data=>{await mkdir(dataDirectory,{recursive:true});await writeFile(paperFile+'.tmp',JSON.stringify(data),{encoding:'utf8',mode:0o600});await rename(paperFile+'.tmp',paperFile);};
+  const port=Number(process.env.PORT||8787),server=createServer({port,monitor:new VolumeMonitor({saved}),saveMonitor,initializeAllMarket:true,auth,paper:new PaperTrading({saved:savedPaper}),savePaper});
+  server.listen(port,'127.0.0.1',()=>process.stdout.write(`Public market workspace: http://127.0.0.1:${port}\n`));
+  server.on('error',err=>{process.stderr.write(err.code==='EADDRINUSE'?`Port ${port} is already in use.\n`:'Server could not start.\n');process.exitCode=1;});
+  for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close(()=>process.exit(0)));
+}
+

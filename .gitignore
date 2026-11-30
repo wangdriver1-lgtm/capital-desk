@@ -1,0 +1,39 @@
+# Local runtime, broker accounts, monitoring and trading records
+.data/
+.env
+.env.*
+!.env.example
+.openai/
+[Cc]apital[Ll]og/
+logs/
+exports/
+*.log
+volume-monitor.json
+paper-trading.json
+users.json
+broker-config.json
+*.db
+*.sqlite
+*.sqlite3
+*.csv
+
+# Credentials, certificates and vendor SDK binaries
+*.pfx
+*.p12
+*.pem
+*.key
+*.cer
+*.crt
+*.dll
+*.exe
+*.zip
+
+# Dependencies, virtual environments and caches
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+Thumbs.db
