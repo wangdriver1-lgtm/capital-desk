@@ -26,6 +26,24 @@ export class SKCOMClient{
 export class BrokerAuthService extends AuthService{
   constructor({clientFactory=()=>new SKCOMClient(),...options}={}){super(options);this.provider='capital';this.clientFactory=clientFactory;this.clients=new Map();this.loggingIn=false;this.brokerFailures=0;this.retryAt=0;this.cleanup=setInterval(()=>this.prune(),60000);this.cleanup.unref();}
   get needsSetup(){return false;}
+  async componentStatus(){
+    if(process.platform!=='win32')return {ready:false,message:'群益 COM 需要在 Windows 電腦執行本機工作台。'};
+    if(!this.componentCheck){
+      this.componentCheck=this.probeComponent().finally(()=>{this.componentCheck=null;});
+    }
+    return this.componentCheck;
+  }
+  async probeComponent(){
+    let client;
+    try{
+      client=this.clientFactory();
+      const result=await client.request('check_component');
+      if(result?.ready===true)return {ready:true,message:'這台電腦的群益元件已就緒，可登入帳戶。'};
+      return {ready:false,message:'未能確認群益元件狀態，請重新檢查。'};
+    }catch(error){
+      return {ready:false,message:error instanceof AuthError && error.status!==504 ? error.message : '無法完成元件檢查，請確認本機設定後再試。'};
+    }finally{client?.close();}
+  }
   createUser(){throw new AuthError('請使用既有群益證券帳密登入，此網站不建立券商帳號。',403);}
   list(){throw new AuthError('券商帳戶不提供網站會員管理。',403);}
   async login(input){

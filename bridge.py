@@ -151,6 +151,9 @@ class Bridge:
 
     def dispatch(self, request):
         action = request['action']
+        if action == 'check_component':
+            self.initialize()
+            return {'ready': True}
         if action == 'login':
             return self.login(request)
         if action == 'status':

@@ -68,6 +68,7 @@ export function createServer({port=8787,market=createMarketData(),monitor=new Vo
         if(req.method==='GET'&&pathname==='/api/auth/users'){json(res,200,{users:auth.list(user)});return;}
         if(req.method!=='POST'||!allowedPost()){json(res,403,{error:'不允許的請求來源'});return;}
         const body=await bodyJson();
+        if(pathname==='/api/auth/component-check'&&auth.componentStatus){json(res,200,await auth.componentStatus());return;}
         if(pathname==='/api/auth/guest'&&auth.guest){auth.logout(req);const account=auth.guest();res.setHeader('Set-Cookie',auth.cookie(auth.issue(account)));json(res,200,{user:account});return;}
         if(pathname==='/api/auth/logout'){auth.logout(req);res.setHeader('Set-Cookie',auth.clearCookie());json(res,200,{ok:true});return;}
         if(pathname==='/api/auth/setup'||pathname==='/api/auth/login'){
