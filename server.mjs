@@ -7,6 +7,7 @@ import {VolumeMonitor} from './volume-monitor.mjs';
 import {BrokerAuthService,SKCOMClient} from './broker-auth.mjs';
 import {PaperTrading} from './paper-trading.mjs';
 import {MarketOpenScheduler} from './market-open-scheduler.mjs';
+import {selectedInstruments,prioritizeEvents} from './monitor-preferences.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8'};
 const routes={'/':'index.html','/monitor':'index.html','/index.html':'index.html','/style.css':'style.css','/app.js':'app.js','/monitor-ui.js':'monitor-ui.js','/monitor-ranking.js':'monitor-ranking.js','/account-ui.js':'account-ui.js','/paper-ui.js':'paper-ui.js'};
@@ -16,11 +17,12 @@ export function createServer({port=8787,market=createMarketData(),monitor=new Vo
   function persist(){const data=structuredClone(monitor.serialize());saveChain=saveChain.then(()=>saveMonitor(data)).then(()=>{storageError=null;},()=>{storageError='紀錄寫入失敗，目前只保留於記憶體。';});return saveChain;}
   let scheduleSaveChain=Promise.resolve(),scheduleStorageError=null,manualStarting=false;
   function persistSchedule(){const data=schedule.serialize();scheduleSaveChain=scheduleSaveChain.then(()=>saveSchedule(data)).then(()=>{scheduleStorageError=null;},()=>{scheduleStorageError='自動監控設定寫入失敗，重啟後可能無法保留。';});return scheduleSaveChain;}
-  const monitorState=(limit=300)=>({...monitor.snapshot(limit),storageError,automation:{...schedule.snapshot(),storageError:scheduleStorageError}});
+  const monitorState=(limit=300,userId=null)=>{const state=monitor.snapshot(5000),pinnedEventIds=userId?(paper.account(userId).pinnedEventIds||[]):[];return {...state,events:prioritizeEvents(state.events,pinnedEventIds,limit),pinnedEventIds,storageError,automation:{...schedule.snapshot(),storageError:scheduleStorageError}};};
   async function pollAutomation(){
     if(closed||manualStarting)return;
-    const changed=await schedule.tick({probe:()=>market.quotes(DEFAULT_SYMBOLS),isRunning:()=>monitor.running,
-      start:async canStart=>{const universe=await market.universe();if(manualStarting||!canStart())return false;monitor.start({thresholdLots:monitor.config.thresholdLots,scope:'all',instruments:universe.instruments});monitor.setUniverse(universe);generation++;scanController?.abort();lastScanStarted=-Infinity;await persist();void pollMonitor();return true;},
+    if(monitor.config.scope==='selected'&&!monitor.config.symbols.length){schedule.status='waiting-selection';return;}
+    const changed=await schedule.tick({probe:async()=>{if(monitor.config.scope!=='selected')return market.quotes(DEFAULT_SYMBOLS);const snapshot={quotes:[]};await market.allQuotes({instruments:monitor.config.instruments,onBatch:batch=>{if(!batch.stale&&!batch.batchError)snapshot.quotes.push(...batch.quotes);}});return snapshot;},isRunning:()=>monitor.running,
+      start:async canStart=>{const universe=await market.universe();if(manualStarting||!canStart())return false;const selected=monitor.config.scope==='selected';const instruments=selected?universe.instruments.filter(s=>monitor.config.symbols.includes(s.code)):universe.instruments;if(!instruments.length)return false;monitor.start({thresholdLots:monitor.config.thresholdLots,scope:selected?'selected':'all',instruments});monitor.setUniverse(universe);generation++;scanController?.abort();lastScanStarted=-Infinity;await persist();void pollMonitor();return true;},
       stop:async()=>{monitor.stop();generation++;scanController?.abort();await persist();}});
     if(changed)await persistSchedule();
   }
@@ -31,14 +33,15 @@ export function createServer({port=8787,market=createMarketData(),monitor=new Vo
   const paperTimer=setInterval(pollPaper,15000);paperTimer.unref();
   async function pollMonitor(){
     if(closed||polling||!monitor.running)return;
-    const interval=monitor.config.scope==='all'?60000:30000;
+    const interval=monitor.config.scope==='selected'?15000:monitor.config.scope==='all'?60000:30000;
     if(Date.now()-lastScanStarted<interval)return;
     polling=true;lastScanStarted=Date.now();const revision=generation;scanController=new AbortController();
     try{
-      if(monitor.config.scope==='all'){
+      if(monitor.config.scope==='all'||monitor.config.scope==='selected'){
         const universe=await market.universe();
         if(revision!==generation||!monitor.running)return;
         monitor.setUniverse(universe);
+        if(!monitor.config.symbols.length){monitor.stop();await persist();return;}
         const progress=await market.allQuotes({instruments:monitor.config.instruments,signal:scanController.signal,
           onBatch:batch=>{if(revision!==generation||!monitor.running)return;const before=monitor.events[0]?.id;monitor.ingest(batch);if(monitor.events[0]?.id!==before)void persist();},
           onProgress:state=>{if(revision===generation&&monitor.running)monitor.scan=state;}});
@@ -103,15 +106,24 @@ export function createServer({port=8787,market=createMarketData(),monitor=new Vo
       try{
         let raw='';for await(const part of req){raw+=part;if(Buffer.byteLength(raw)>8192)throw Error('請求內容過大');}
         const body=JSON.parse(raw);
-        if(body.action==='start'){
+        if(body.action==='pin'){
+          const retainedIds=new Set(monitor.snapshot(5000).events.map(e=>e.id));
+          if(body.pinned===true&&!retainedIds.has(body.id))throw Error('此紀錄已不在今日保留的明細中。');
+          const account=paper.account(user.id);account.pinnedEventIds=(account.pinnedEventIds||[]).filter(id=>retainedIds.has(id));
+          paper.pinEvent(user.id,body.id,body.pinned);await persistPaper();json(res,200,monitorState(300,user.id));return;
+        }
+        if(body.action==='start'||body.action==='selection'){
           if(manualStarting)throw Error('正在開始監控，請稍候。');manualStarting=true;const manualRevision=++schedule.revision;
           try{
-          if(body.scope==='all'){
+          if(body.scope==='selected'||body.action==='selection'){
+            const universe=await market.universe();if(manualRevision!==schedule.revision)throw Error('選股操作已取消，請重新套用。');const instruments=selectedInstruments(body.symbols,universe);
+            if(body.action==='selection')monitor.select(instruments);else monitor.start({thresholdLots:body.thresholdLots,scope:'selected',instruments});monitor.setUniverse(universe);
+          }else if(body.scope==='all'){
             const universe=await market.universe();
             if(manualRevision!==schedule.revision)throw Error('開始操作已取消，請重新確認監控設定。');
             monitor.start({thresholdLots:body.thresholdLots,scope:'all',instruments:universe.instruments});monitor.setUniverse(universe);
           }else monitor.start(body);
-          schedule.manualStart();
+          if(body.action==='start')schedule.manualStart();
           generation++;scanController?.abort();lastScanStarted=-Infinity;
           }finally{manualStarting=false;}
         }
@@ -119,15 +131,15 @@ export function createServer({port=8787,market=createMarketData(),monitor=new Vo
         else if(body.action==='automation'){schedule.setEnabled(body.enabled);}
         else if(body.action==='reset'){monitor.resetToday();}
         else throw Error('不支援的監控操作');
-        await persist();await persistSchedule();json(res,200,monitorState());
-        if(body.action==='start')void pollMonitor();if(body.action==='automation')void pollAutomation();return;
+        await persist();await persistSchedule();json(res,200,monitorState(300,user.id));
+        if(body.action==='start'||body.action==='selection')void pollMonitor();if(body.action==='automation'||body.action==='selection')void pollAutomation();return;
       }catch(error){json(res,400,{error:error instanceof SyntaxError?'請求 JSON 格式不正確':error.message});return;}
     }
     if(!['GET','HEAD'].includes(req.method)){json(res,405,{error:'此看盤服務不接受券商登入或下單。'});return;}
     if(req.headers['sec-fetch-site']==='cross-site'){json(res,403,{error:'不允許跨站讀取'});return;}
     try{
       if(pathname==='/api/status'){json(res,200,{service:'capital-public-market',authenticationRequired:true,refreshSeconds:30});return;}
-      if(pathname==='/api/monitor'){json(res,200,monitorState(url.searchParams.get('export')==='1'?5000:300));return;}
+      if(pathname==='/api/monitor'){json(res,200,monitorState(url.searchParams.get('export')==='1'?5000:300,user.id));return;}
       if(pathname==='/api/quotes'){const symbols=url.searchParams.has('symbols')?url.searchParams.get('symbols').split(','):DEFAULT_SYMBOLS;json(res,200,await market.quotes(symbols));return;}
       if(pathname==='/api/history'){json(res,200,await market.history(url.searchParams.get('symbol')||''));return;}
       if(!routes[pathname]){json(res,404,{error:'找不到此頁面或 API'});return;}
@@ -153,7 +165,7 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
   const paperFile=path.join(dataDirectory,'paper-trading.json');let savedPaper=null;
   try{savedPaper=JSON.parse(await readFile(paperFile,'utf8'));}catch(error){if(error.code!=='ENOENT')throw Error('模擬委託資料無法讀取，服務不會清除原紀錄。');}
   const savePaper=async data=>{await mkdir(dataDirectory,{recursive:true});await writeFile(paperFile+'.tmp',JSON.stringify(data),{encoding:'utf8',mode:0o600});await rename(paperFile+'.tmp',paperFile);};
-  const port=Number(process.env.PORT||8787),server=createServer({port,monitor:new VolumeMonitor({saved}),saveMonitor,initializeAllMarket:true,auth,paper:new PaperTrading({saved:savedPaper}),savePaper,schedule:new MarketOpenScheduler({saved:savedSchedule}),saveSchedule});
+  const port=Number(process.env.PORT||8787),server=createServer({port,monitor:new VolumeMonitor({saved,selectedOnly:true}),saveMonitor,initializeAllMarket:true,auth,paper:new PaperTrading({saved:savedPaper}),savePaper,schedule:new MarketOpenScheduler({saved:savedSchedule}),saveSchedule});
   server.listen(port,'127.0.0.1',()=>process.stdout.write(`Public market workspace: http://127.0.0.1:${port}\n`));
   server.on('error',err=>{process.stderr.write(err.code==='EADDRINUSE'?`Port ${port} is already in use.\n`:'Server could not start.\n');process.exitCode=1;});
   for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close(()=>process.exit(0)));

@@ -1,22 +1,22 @@
-import {validateSymbols,DEFAULT_SYMBOLS} from './market-data.mjs';
+import {validateSymbols} from './market-data.mjs';
 
 export const taipeiDate=(timestamp=Date.now())=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(timestamp));
 const finite=n=>typeof n==='number'&&Number.isFinite(n);
 export function validateMonitorConfig(input){
   const thresholdLots=Number(input.thresholdLots);
   if(!Number.isInteger(thresholdLots)||thresholdLots<1||thresholdLots>1000000)throw Error('大量門檻須為 1 至 1,000,000 的整數張數。');
-  if(input.scope==='all'){
+  if(input.scope==='all'||input.scope==='selected'){
     const instruments=input.instruments;
-    if(!Array.isArray(instruments)||!instruments.length||instruments.length>5000||!instruments.every(s=>typeof s.name==='string'&&/^[1-9]\d{3,5}$/.test(s.code)&&['tse','otc'].includes(s.market)))throw Error('全市場個股清單不正確。');
+    if(!Array.isArray(instruments)||(input.scope==='all'&&!instruments.length)||instruments.length>5000||!instruments.every(s=>typeof s.name==='string'&&/^[1-9]\d{3,5}$/.test(s.code)&&['tse','otc'].includes(s.market)))throw Error('個股清單不正確。');
     if(new Set(instruments.map(s=>s.code)).size!==instruments.length)throw Error('全市場清單包含重複代碼。');
-    return {thresholdLots,scope:'all',symbols:instruments.map(s=>s.code),instruments};
+    return {thresholdLots,scope:input.scope,symbols:instruments.map(s=>s.code),instruments};
   }
   return {thresholdLots,scope:'watchlist',symbols:validateSymbols(input.symbols)};
 }
 // This engine records sampled matching-volume signals, never individual orders or actual buyer identity.
 export class VolumeMonitor {
-  constructor({now=()=>Date.now(),saved=null}={}){
-    this.now=now;this.running=false;this.config={thresholdLots:100,symbols:DEFAULT_SYMBOLS};
+  constructor({now=()=>Date.now(),saved=null,selectedOnly=false}={}){
+    this.now=now;this.running=false;this.config={thresholdLots:100,scope:'selected',symbols:[],instruments:[]};this.catalog=[];
     this.days={};this.events=[];this.baselines=new Map();this.rows=[];this.lastPollAt=null;this.error=null;this.startedAt=null;this.universe=null;this.scan=null;
     if(saved?.version===1){
       try{this.config=validateMonitorConfig(saved.config);}catch{}
@@ -24,14 +24,18 @@ export class VolumeMonitor {
       if(Array.isArray(saved.events))this.events=saved.events.slice(0,5000);
       if(saved.universe)this.universe=saved.universe;
     }
+    if(selectedOnly&&this.config.scope!=='selected')this.config={thresholdLots:this.config.thresholdLots,scope:'selected',symbols:[],instruments:[]};
   }
   setUniverse(universe){
-    this.config=validateMonitorConfig({thresholdLots:this.config.thresholdLots,scope:'all',instruments:universe.instruments});
+    this.catalog=universe.instruments;
+    const instruments=this.config.scope==='selected'?universe.instruments.filter(s=>this.config.symbols.includes(s.code)):universe.instruments;
+    this.config=validateMonitorConfig({thresholdLots:this.config.thresholdLots,scope:this.config.scope==='selected'?'selected':'all',instruments});
     const current=new Set(this.config.symbols);this.rows=this.rows.filter(r=>current.has(r.code));
     for(const code of this.baselines.keys())if(!current.has(code))this.baselines.delete(code);
-    const {instruments,...metadata}=universe;this.universe=metadata;
+    const {instruments:catalog,...metadata}=universe;this.universe=metadata;
   }
-  start(input){this.config=validateMonitorConfig(input);this.running=true;this.startedAt=new Date(this.now()).toISOString();this.baselines.clear();this.rows=[];this.error=null;this.scan=null;}
+  start(input){const config=validateMonitorConfig(input);if(!config.symbols.length)throw Error('請先勾選至少一檔要監控的股票。');this.config=config;this.running=true;this.startedAt=new Date(this.now()).toISOString();this.baselines.clear();this.rows=[];this.error=null;this.scan=null;}
+  select(instruments){const wasRunning=this.running;this.stop();this.config=validateMonitorConfig({scope:'selected',thresholdLots:this.config.thresholdLots,instruments});this.rows=this.rows.filter(r=>this.config.symbols.includes(r.code));if(wasRunning&&instruments.length)this.start(this.config);}
   stop(){this.running=false;this.baselines.clear();if(this.scan)this.scan={...this.scan,active:false,interrupted:true};}
   resetToday(){const day=taipeiDate(this.now());delete this.days[day];this.events=this.events.filter(e=>e.date!==day);}
   ingest(snapshot){
@@ -76,7 +80,7 @@ export class VolumeMonitor {
     const day=taipeiDate(this.now());
     const symbols=new Set(this.config.symbols);
     const counts=Object.values(this.days[day]||{}).filter(c=>this.config.scope!=='all'||symbols.has(c.code)).sort((a,b)=>b.buy-a.buy||b.buyLots-a.buyLots||a.code.localeCompare(b.code));
-    return {running:this.running,config:this.config,universe:this.universe,scan:this.scan,date:day,startedAt:this.startedAt,lastPollAt:this.lastPollAt,error:this.error,rows:this.rows,counts,events:this.events.filter(e=>e.date===day&&(this.config.scope!=='all'||symbols.has(e.code))).slice(0,eventLimit),retainedEvents:this.events.length,refreshSeconds:this.config.scope==='all'?60:30};
+    return {running:this.running,config:this.config,availableInstruments:this.catalog.length?this.catalog:this.config.instruments||[],universe:this.universe,scan:this.scan,date:day,startedAt:this.startedAt,lastPollAt:this.lastPollAt,error:this.error,rows:this.rows,counts,events:this.events.filter(e=>e.date===day&&(this.config.scope!=='all'||symbols.has(e.code))).slice(0,eventLimit),retainedEvents:this.events.length,refreshSeconds:this.config.scope==='selected'?15:this.config.scope==='all'?60:30};
   }
   serialize(){return {version:1,config:this.config,universe:this.universe,days:this.days,events:this.events};}
 }

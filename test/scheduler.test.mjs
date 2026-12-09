@@ -49,13 +49,13 @@ test('manual running sessions are not stopped by auto scheduler; disabling auto 
  const automatic=setup();await automatic.scheduler.tick(automatic.hooks);automatic.scheduler.setEnabled(false);await automatic.scheduler.tick(automatic.hooks);assert.equal(automatic.get().running,true);automatic.set('2026-12-01T13:35:00');await automatic.scheduler.tick(automatic.hooks);assert.equal(automatic.get().stops,1);
 });
 test('schedule restore validates persisted settings',()=>{assert.throws(()=>new MarketOpenScheduler({saved:{version:1,enabled:'true',pausedDate:null}}));const s=new MarketOpenScheduler({saved:{version:1,enabled:false,pausedDate:null}});assert.equal(s.snapshot().enabled,false);assert.throws(()=>s.setEnabled('false'));});
-test('server autostarts all-market without a browser login, retains threshold and stores manual pause',async t=>{
+test('server autostarts selected stocks without a browser login, retains threshold and stores manual pause',async t=>{
  let now=at('2026-12-01T09:00:10');const scheduler=new MarketOpenScheduler({now:()=>now}),monitor=new VolumeMonitor({now:()=>now});monitor.config.thresholdLots=321;
- const instrument={code:'2330',name:'台積電',market:'tse',exchange:'TWSE',channel:'tse_2330.tw'};let saved=null;
- const market={quotes:async()=>quote(),universe:async()=>({instruments:[instrument],total:1}),allQuotes:async()=>({})};
+ const instrument={code:'2330',name:'台積電',market:'tse',exchange:'TWSE',channel:'tse_2330.tw'};monitor.select([instrument]);let saved=null;
+ const market={quotes:async()=>quote(),universe:async()=>({instruments:[instrument],total:1}),allQuotes:async({onBatch})=>{onBatch(quote());return {};}};
  const port=18993,server=createServer({port,market,monitor,schedule:scheduler,auth:new AuthService(),saveSchedule:async value=>{saved=value;}});server.listen(port,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(r=>server.close(r)));
  // Auth hashing gives the independent startup callback time to complete.
- const base=`http://127.0.0.1:${port}`,client=await authenticatedClient(base);assert.equal(monitor.running,true);assert.equal(monitor.config.scope,'all');assert.equal(monitor.config.thresholdLots,321);
+ const base=`http://127.0.0.1:${port}`,client=await authenticatedClient(base);assert.equal(monitor.running,true);assert.equal(monitor.config.scope,'selected');assert.equal(monitor.config.thresholdLots,321);
  const post=(body,extra={})=>client(base+'/api/monitor/control',{method:'POST',headers:{'Content-Type':'application/json','X-Capital-Client':'workspace',...extra},body:JSON.stringify(body)});
  assert.equal((await post({action:'automation',enabled:false},{Origin:'https://evil.test'})).status,403);
  assert.equal((await post({action:'automation',enabled:'false'})).status,400);
@@ -63,3 +63,4 @@ test('server autostarts all-market without a browser login, retains threshold an
  assert.equal((await post({action:'pause'})).status,200);assert.equal(saved.pausedDate,'2026-12-01');assert.equal(monitor.running,false);
  const status=await(await client(base+'/api/monitor')).json();assert.equal(status.automation.pausedToday,true);assert.equal(status.automation.enabled,false);
 });
+

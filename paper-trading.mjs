@@ -7,6 +7,7 @@ export class PaperTrading{
     this.accounts=saved?.accounts||{};this.now=now;this.quotes=new Map();this.lastPollAt=null;this.error=null;
   }
   account(userId){return this.accounts[userId]??={watchlist:[],orders:[],fills:[]};}
+  pinEvent(userId,id,pinned){if(typeof id!=='string'||!id.length||id.length>256||typeof pinned!=='boolean')throw Error('置頂紀錄格式不正確。');const account=this.account(userId),pins=account.pinnedEventIds||[];if(pinned&&!pins.includes(id)&&pins.length>=200)throw Error('最多可置頂 200 筆紀錄，請先取消部分置頂。');account.pinnedEventIds=pinned?[...new Set([...pins,id])]:pins.filter(value=>value!==id);}
   add(userId,instrument){const account=this.account(userId);if(account.watchlist.some(s=>s.code===instrument.code))throw Error('此股票已在你的監控卡片中。');if(account.watchlist.length>=12)throw Error('每位使用者最多同時監看 12 檔股票。');account.watchlist.push(instrument);}
   remove(userId,code){const account=this.account(userId);account.watchlist=account.watchlist.filter(s=>s.code!==code);}
   place(userId,input){
