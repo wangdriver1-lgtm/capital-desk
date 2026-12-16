@@ -1,9 +1,10 @@
+import {instrumentButton} from './planner.js';
 import {rankMonitorStocks} from './monitor-ranking.js';
 const $=s=>document.querySelector(s);
 const num=n=>n==null?'—':Number(n).toLocaleString('en-US',{maximumFractionDigits:2});
 const when=value=>value?new Date(value).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}):'—';
 const sideText={buy:'買入訊號（推估）',sell:'賣出訊號（推估）',unknown:'方向未明'};
-function cell(row,value,className=''){const td=document.createElement('td');td.textContent=value;td.className=className;row.append(td);}
+function cell(row,value,className=''){const td=document.createElement('td');td.append(value instanceof Node?value:String(value));td.className=className;row.append(td);}
 function empty(body,span,message){body.replaceChildren();const row=document.createElement('tr');const td=document.createElement('td');td.colSpan=span;td.className='empty';td.textContent=message;row.append(td);body.append(row);}
 export function initMonitor({toast}){
   let state=null,busy=false,fetching=false,clientError=null,revision=0,page=1,ranked=[];
@@ -42,7 +43,7 @@ export function initMonitor({toast}){
     const pages=Math.max(1,Math.ceil(filtered.length/pageSize));page=Math.min(page,pages);
     const body=$('#monitor-stocks');body.replaceChildren();
     for(const item of filtered.slice((page-1)*pageSize,page*pageSize)){
-      const row=document.createElement('tr'),q=item.quote;row.classList.toggle('monitor-selected-row',selection.has(item.code));const chooseCell=document.createElement('td'),choose=document.createElement('input');choose.type='checkbox';choose.checked=selection.has(item.code);choose.disabled=busy;choose.setAttribute('aria-label',`監控 ${item.name} ${item.code}`);choose.onchange=()=>{if(choose.checked)selection.add(item.code);else selection.delete(item.code);selectionDirty=true;page=1;render();};chooseCell.append(choose);row.append(chooseCell);cell(row,num(item.rank));cell(row,`${item.name} ${item.code}`);cell(row,item.market==='otc'?'上櫃':'上市');cell(row,num(q?.price));cell(row,num(q?.volumeLots));
+      const row=document.createElement('tr'),q=item.quote;row.classList.toggle('monitor-selected-row',selection.has(item.code));const chooseCell=document.createElement('td'),choose=document.createElement('input');choose.type='checkbox';choose.checked=selection.has(item.code);choose.disabled=busy;choose.setAttribute('aria-label',`監控 ${item.name} ${item.code}`);choose.onchange=()=>{if(choose.checked)selection.add(item.code);else selection.delete(item.code);selectionDirty=true;page=1;render();};chooseCell.append(choose);row.append(chooseCell);cell(row,num(item.rank));cell(row,instrumentButton(item));cell(row,item.market==='otc'?'上櫃':'上市');cell(row,num(q?.price));cell(row,num(q?.volumeLots));
       cell(row,num(item.buy),'positive count-cell');cell(row,num(item.sell),'negative count-cell');cell(row,num(item.unknown));cell(row,!state.config.symbols.includes(item.code)?(selection.has(item.code)?'已勾選，尚未套用':'未勾選，不查詢'):!selection.has(item.code)?'取消勾選尚未套用，仍監控':!state.running?'等待開始':q?.status||'本輪尚未查詢');cell(row,when(q?.tradeAt));body.append(row);
     }
     if(!filtered.length)empty(body,11,'沒有符合條件的個股。');
@@ -52,7 +53,7 @@ export function initMonitor({toast}){
   function renderEvents(){
     if(!state)return;const filter=$('#monitor-filter').value,events=state.events.filter(e=>filter==='all'||e.side===filter),body=$('#monitor-events');
     $('#monitor-event-count').textContent=state.events.length;body.replaceChildren();
-    for(const event of events){const row=document.createElement('tr'),pinned=(state.pinnedEventIds||[]).includes(event.id),pinCell=document.createElement('td'),pin=document.createElement('input');row.classList.toggle('monitor-pinned-row',pinned);pin.type='checkbox';pin.checked=pinned;pin.disabled=busy;pin.setAttribute('aria-label',`置頂 ${event.name} ${event.code} ${when(event.tradeAt)} 紀錄`);pin.onchange=()=>{if(busy){pin.checked=pinned;return;}control('pin',{id:event.id,pinned:pin.checked});};pinCell.append(pin);row.append(pinCell);cell(row,when(event.tradeAt));cell(row,`${event.name} ${event.code}`);cell(row,sideText[event.side]||'方向未明',event.side==='buy'?'positive':event.side==='sell'?'negative':'');cell(row,num(event.price));cell(row,num(event.volumeLots));cell(row,num(event.thresholdLots));cell(row,when(event.observedAt));body.append(row);}
+    for(const event of events){const row=document.createElement('tr'),pinned=(state.pinnedEventIds||[]).includes(event.id),pinCell=document.createElement('td'),pin=document.createElement('input');row.classList.toggle('monitor-pinned-row',pinned);pin.type='checkbox';pin.checked=pinned;pin.disabled=busy;pin.setAttribute('aria-label',`置頂 ${event.name} ${event.code} ${when(event.tradeAt)} 紀錄`);pin.onchange=()=>{if(busy){pin.checked=pinned;return;}control('pin',{id:event.id,pinned:pin.checked});};pinCell.append(pin);row.append(pinCell);cell(row,when(event.tradeAt));cell(row,instrumentButton(event));cell(row,sideText[event.side]||'方向未明',event.side==='buy'?'positive':event.side==='sell'?'negative':'');cell(row,num(event.price));cell(row,num(event.volumeLots));cell(row,num(event.thresholdLots));cell(row,when(event.observedAt));body.append(row);}
     if(!events.length)empty(body,8,'尚無符合的已觀測訊號。首次快照只建立基準，盤後舊資料不計數。');
   }
   async function update(){

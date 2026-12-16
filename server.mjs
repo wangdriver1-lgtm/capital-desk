@@ -10,7 +10,7 @@ import {MarketOpenScheduler} from './market-open-scheduler.mjs';
 import {selectedInstruments,prioritizeEvents} from './monitor-preferences.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8'};
-const routes={'/':'index.html','/monitor':'index.html','/index.html':'index.html','/style.css':'style.css','/app.js':'app.js','/monitor-ui.js':'monitor-ui.js','/monitor-ranking.js':'monitor-ranking.js','/account-ui.js':'account-ui.js','/paper-ui.js':'paper-ui.js'};
+const routes={'/screen':'index.html','/planner.js':'planner.js','/':'index.html','/monitor':'index.html','/index.html':'index.html','/style.css':'style.css','/app.js':'app.js','/monitor-ui.js':'monitor-ui.js','/monitor-ranking.js':'monitor-ranking.js','/account-ui.js':'account-ui.js','/paper-ui.js':'paper-ui.js'};
 function json(res,status,body){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(body));}
 export function createServer({port=8787,market=createMarketData(),monitor=new VolumeMonitor(),saveMonitor=async()=>{},initializeAllMarket=false,auth=new BrokerAuthService(),paper=new PaperTrading(),savePaper=async()=>{},autoStart=false,schedule=new MarketOpenScheduler({enabled:autoStart}),saveSchedule=async()=>{}}={}){
   let polling=false,generation=0,saveChain=Promise.resolve(),storageError=null,scanController=null,lastScanStarted=-Infinity,closed=false;
@@ -83,7 +83,7 @@ export function createServer({port=8787,market=createMarketData(),monitor=new Vo
     if(publicAssets[pathname]&&['GET','HEAD'].includes(req.method)){
       const file=publicAssets[pathname],data=await readFile(path.join(root,'dist',file));res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-store'});res.end(req.method==='HEAD'?undefined:data);return;
     }
-    if(!user){if(['/','/monitor','/index.html'].includes(pathname)){res.writeHead(302,{Location:`/login?next=${encodeURIComponent(pathname==='/monitor'?'/monitor':'/')}`,'Cache-Control':'no-store'});res.end();}else json(res,401,{error:'請先選擇群益登入或公開行情訪客模式。'});return;}
+    if(!user){if(['/','/monitor','/screen','/index.html'].includes(pathname)){res.writeHead(302,{Location:`/login?next=${encodeURIComponent(pathname==='/index.html'?'/':pathname)}`,'Cache-Control':'no-store'});res.end();}else json(res,401,{error:'請先選擇群益登入或公開行情訪客模式。'});return;}
     if(pathname==='/api/paper/events'&&req.method==='GET'){
       if(req.headers['sec-fetch-site']==='cross-site'){json(res,403,{error:'不允許跨站讀取'});return;}
       const code=url.searchParams.get('code'),instrument=paper.snapshot(user.id).watchlist.find(s=>s.code===code);
@@ -140,6 +140,9 @@ export function createServer({port=8787,market=createMarketData(),monitor=new Vo
     if(req.headers['sec-fetch-site']==='cross-site'){json(res,403,{error:'不允許跨站讀取'});return;}
     try{
       if(pathname==='/api/status'){json(res,200,{service:'capital-public-market',authenticationRequired:true,refreshSeconds:30});return;}
+      if(pathname==='/api/planner'){
+        json(res,200,await market.planner(url.searchParams.get('section'),url.searchParams.get('code')));return;
+      }
       if(pathname==='/api/monitor'){json(res,200,monitorState(url.searchParams.get('export')==='1'?5000:300,user.id));return;}
       if(pathname==='/api/quotes'){const symbols=url.searchParams.has('symbols')?url.searchParams.get('symbols').split(','):DEFAULT_SYMBOLS;json(res,200,await market.quotes(symbols));return;}
       if(pathname==='/api/history'){json(res,200,await market.history(url.searchParams.get('symbol')||''));return;}

@@ -1,5 +1,5 @@
 const $=s=>document.querySelector(s);
-const next=new URLSearchParams(location.search).get('next');const destination=['/','/monitor'].includes(next)?next:'/monitor';
+const next=new URLSearchParams(location.search).get('next');const destination=['/','/monitor','/screen'].includes(next)?next:'/monitor';
 async function checkComponent(){
   const panel=$('#component-panel'),status=$('#component-status'),retry=$('#component-retry'),help=$('#component-help');
   panel.hidden=false;

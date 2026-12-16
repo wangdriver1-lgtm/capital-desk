@@ -51,6 +51,24 @@ export function createMarketData({fetcher=fetch,now=()=>Date.now(),batchSize=50,
     })();inflight.set(key,task);return task;
   }
   return {
+    async planner(section,code){
+      const sections=['quote','context','chart','screen'];
+      if(!sections.includes(section))throw Error('查詢項目無效');
+      const url=new URL(section,'https://taiwan-trade-planner.workspace-303424.chatgpt.site/');
+      if(section!=='screen'){
+        if(!/^\d{4,6}[A-Z]?$/.test(code||''))throw Error('股票代碼無效');
+        url.searchParams.set('code',code);
+      }
+      return cached('planner:'+url.href,60000,async()=>{
+        try{
+          const response=await fetcher(url,{headers:{Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(45000)});
+          if(!response.ok)throw Error();
+          const data=await response.json();
+          if(!data||data.error||(section==='quote'&&data.code!==code))throw Error();
+          return data;
+        }catch{throw Error('分享站暫未提供這項資料，請稍後重試。');}
+      });
+    },
     async universe(){return cached('universe',6*60*60*1000,()=>loadUniverse({readJson:json,readText,now}));},
     async allQuotes({instruments,onBatch=()=>{},onProgress=()=>{},signal}={}){
       if(!Array.isArray(instruments)||!instruments.length||instruments.length>5000||!instruments.every(s=>/^(tse|otc)_[1-9]\d{3,5}\.tw$/.test(s.channel)))throw Error('全市場商品清單不完整，無法開始掃描。');

@@ -1,3 +1,4 @@
+import {openInstrument,loadScreen} from './planner.js';
 import {initMonitor} from './monitor-ui.js';
 import {initAccountUI} from './account-ui.js';
 import {initPaperUI} from './paper-ui.js';
@@ -20,7 +21,7 @@ function toast(message){text($('#toast'),message);$('#toast').classList.add('sho
 function log(message){logs.unshift({time:clock(),message});logs=logs.slice(0,3);$('#activity').replaceChildren(...logs.map(x=>{const row=document.createElement('div');row.className='activity-row';const time=document.createElement('span');time.className='activity-time';text(time,x.time);const msg=document.createElement('span');text(msg,x.message);row.append(time,document.createElement('i'),msg);return row;}));}
 async function api(path){let response;try{response=await fetch('/api/'+path,{signal:AbortSignal.timeout(30000)});}catch{throw Error('無法連接本機行情服務，請確認網路與服務是否運行。');}if(response.status===401){location.assign('/login?next='+encodeURIComponent(location.pathname==='/monitor'?'/monitor':'/'));throw Error('登入已到期，請重新登入。');}let data;try{data=await response.json();}catch{throw Error('本機行情服務未就緒，請從 start.ps1 啟動。');}if(!response.ok)throw Error(data.error||'行情來源暫時無法使用。');return data;}
 function renderMetrics(){const labels=[['t00','加權指數','TAIEX'],['o00','櫃買指數','TPEX'],['t13','電子類指數','ELECTRONICS'],['t17','金融保險指數','FINANCE']];$('#metrics').replaceChildren(...labels.map(([code,name,tag])=>{const s=indices.find(i=>i.code===code),c=change(s),card=document.createElement('article');card.className='metric';card.innerHTML=`<div class="metric-name">${name}<small>${tag}</small></div><div class="metric-value">${fmt(s?.price)}</div><div class="metric-change ${cls(c)}">${c==null?'等待公開資料':`${c>=0?'↗':'↘'} ${signed(c)}%`}</div><small class="quote-date"></small>`;text(card.querySelector('.quote-date'),s?.date?`${s.date} ${s.quoteTime||''}`:'來源：TWSE MIS');return card;}));}
-function renderList(){const query=$('#search').value.trim().toLowerCase();$('#stocks').replaceChildren(...stocks.filter(s=>(s.code+s.name).toLowerCase().includes(query)).map(s=>{const b=document.createElement('button');b.className=`stock-row ${s.code===selected?'selected':''}`;b.innerHTML=`<span><strong></strong><small></small></span><span class="stock-numbers ${cls(change(s))}"><strong>${fmt(s.price)}</strong><small>${s.unavailable?'來源暫缺':s.price==null?'暫無成交價':`${signed(change(s))}%`}</small></span>`;text(b.querySelector('strong'),s.name);text(b.querySelector('small'),s.code);b.onclick=()=>{selected=s.code;renderList();renderDetail();loadHistory(s.code);};return b;}));if(!$('#stocks').children.length)$('#stocks').innerHTML='<div class="empty">找不到符合的商品</div>';text($('#watch-count'),stocks.length);}
+function renderList(){const query=$('#search').value.trim().toLowerCase();$('#stocks').replaceChildren(...stocks.filter(s=>(s.code+s.name).toLowerCase().includes(query)).map(s=>{const b=document.createElement('button');b.className=`stock-row ${s.code===selected?'selected':''}`;b.innerHTML=`<span><strong></strong><small></small></span><span class="stock-numbers ${cls(change(s))}"><strong>${fmt(s.price)}</strong><small>${s.unavailable?'來源暫缺':s.price==null?'暫無成交價':`${signed(change(s))}%`}</small></span>`;text(b.querySelector('strong'),s.name);text(b.querySelector('small'),s.code);b.onclick=()=>{selected=s.code;renderList();renderDetail();loadHistory(s.code);openInstrument(s);};return b;}));if(!$('#stocks').children.length)$('#stocks').innerHTML='<div class="empty">找不到符合的商品</div>';text($('#watch-count'),stocks.length);}
 function renderDetail(){const s=current(),c=change(s);text($('#stock-name'),s.name);text($('#stock-code'),s.code);text($('#stock-price'),fmt(s.price));$('#stock-price').className=cls(c);text($('#stock-change'),s.price==null?'來源暫無最新成交價':s.reference==null?'漲跌參考價暫缺':`${signed(s.price-s.reference)} (${signed(c)}%)`);$('#stock-change').className=cls(c);text($('#quote-time'),s.date?`${s.date} ${s.quoteTime||'時間未提供'}${s.unavailable?'（來源暫缺，保留舊值）':''}`:'等待來源資料');
 $('#stock-stats').replaceChildren(...[['開盤',fmt(s.open)],['最高',fmt(s.high)],['最低',fmt(s.low)],['昨收參考',fmt(s.reference)],['累計成交量',s.volume==null?'—':`${s.volume.toLocaleString()} 張`],['行情日期',s.date||'等待回報']].map(([k,v])=>{const d=document.createElement('div');d.className='stat';const b=document.createElement('b');text(b,v);d.append(k,b);return d;}));$('#official-stock').href=`https://mis.twse.com.tw/stock/fibest.jsp?stock=${encodeURIComponent(s.code)}`;drawChart();}
 function drawChart(){const item=history.get(selected),error=historyErrors.get(selected);if(!item){$('#chart').innerHTML=`<div class="empty-chart">${error?'官方日成交資料暫時無法載入':'正在讀取官方日成交資料…'}</div>`;text($('#history-caption'),error||'走勢顯示實際每日收盤價，不產生模擬資料。');return;}
@@ -38,6 +39,7 @@ async function refresh(manual=false){if(loading)return;loading=true;renderStatus
 function showSources(){$('#settings').showModal();}
 ['#settings-nav','#connect-top','#source-details','#setup-guide'].forEach(id=>$(id).onclick=showSources);
 $$('[data-close]').forEach(b=>b.onclick=()=>document.getElementById(b.dataset.close).close());
+$('#stock-name').onclick=()=>openInstrument(current());
 $('#search').oninput=renderList;
 $$('[data-range]').forEach(b=>b.onclick=()=>{range=Number(b.dataset.range);$$('[data-range]').forEach(n=>n.classList.toggle('selected',n===b));drawChart();});
 $('#add-stock').onclick=()=>{text($('#add-error'),'');$('#new-code').value='';$('#add-dialog').showModal();};
@@ -47,15 +49,17 @@ renderMetrics();renderList();renderDetail();text($('#clock'),clock());setInterva
 const monitorUI=initMonitor({toast});
 const paperUI=initPaperUI({toast});
 function showView(view,push=true){
-  const monitoring=view==='monitor';$('#market-view').hidden=monitoring;$('#monitor-view').hidden=!monitoring;
-  $('#market-nav').classList.toggle('active',!monitoring);$('#monitor-nav').classList.toggle('active',monitoring);
+  const monitoring=view==='monitor',screen=view==='screen';$('#screen-view').hidden=!screen;$('#refresh').hidden=screen;$('.notice').hidden=screen;$('#screen-nav').classList.toggle('active',screen);$('#market-view').hidden=monitoring||screen;$('#monitor-view').hidden=!monitoring;
+  $('#market-nav').classList.toggle('active',!monitoring&&!screen);$('#monitor-nav').classList.toggle('active',monitoring);
   text($('#breadcrumb'),monitoring?'大量買賣監控':'行情總覽');
   text($('#page-title'),monitoring?'大量買賣監控.':'行情總覽.');
   text($('#page-description'),monitoring?'設定張數門檻，累計觀測到的大量買入與賣出訊號。':'登入網站後，直接查看公開市場資料。');
-  if(push)window.history.pushState({},'',monitoring?'/monitor':'/');
+  if(screen){text($('#breadcrumb'),'每日選股');text($('#page-title'),'每日選股');text($('#page-description'),'查看最近交易日的入選商品與觀察價位。');loadScreen();}
+  if(push)window.history.pushState({},'',screen?'/screen':monitoring?'/monitor':'/');
   if(monitoring){monitorUI.update();paperUI.update();}window.scrollTo({top:0,behavior:'smooth'});
 }
+$('#screen-nav').onclick=()=>showView('screen');
 $('#market-nav').onclick=()=>showView('market');$('#monitor-nav').onclick=()=>showView('monitor');
-$('#refresh').onclick=()=>{refresh(true);if(!$('#monitor-view').hidden)monitorUI.update();};
-window.addEventListener('popstate',()=>showView(location.pathname==='/monitor'?'monitor':'market',false));
-showView(location.pathname==='/monitor'?'monitor':'market',false);
+$('#refresh').onclick=()=>{if(!$('#screen-view').hidden){loadScreen();return;}refresh(true);if(!$('#monitor-view').hidden)monitorUI.update();};
+window.addEventListener('popstate',()=>showView(location.pathname==='/screen'?'screen':location.pathname==='/monitor'?'monitor':'market',false));
+showView(location.pathname==='/screen'?'screen':location.pathname==='/monitor'?'monitor':'market',false);
