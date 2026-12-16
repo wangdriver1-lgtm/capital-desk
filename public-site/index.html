@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台股公開行情工作台</title><link rel="stylesheet" href="./market.css"></head>
+<body><main><header><h1>台股公開行情工作台</h1><p>上市、上櫃股票與 ETF 的日成交行情</p></header>
+<section><h2>每日選股</h2><p id="screen" role="status">正在讀取名單…</p><div id="picks"></div></section>
+<section><h2>行情查詢</h2><label for="query">輸入股票名稱或代碼</label><input type="search" id="query" placeholder="例如 2330、台積電、0050"><p id="status" role="status">正在讀取行情…</p><div id="rows"></div><button id="more" hidden>顯示更多</button></section>
+<section><h2>我的模擬交易</h2><p>點選商品可用該筆收盤價練習買賣。紀錄只存在此瀏覽器設定檔，共用設定檔會看到同一份紀錄。清除網站資料會移除紀錄。</p><div id="ledger" aria-live="polite"></div></section>
+<aside><strong>群益登入暫不可用</strong><p>此靜態網頁無法連接 Windows COM。盤中大量成交監控與背景自動出清需在本機工作台執行。</p></aside>
+<dialog id="detail" aria-labelledby="name"><form method="dialog"><button aria-label="關閉商品詳情">關閉</button></form><h2 id="name"></h2><p id="meta"></p><dl id="values"></dl><form id="paper-form"><h3>用此收盤價模擬成交</h3><label>方向 <select id="side"><option value="buy">模擬買進</option><option value="sell">模擬賣出</option></select></label><label>數量（張）<input type="number" id="lots" min="1" max="1000" value="1" required></label><button id="trade">記錄模擬成交</button><p role="status" id="trade-status"></p></form></dialog>
+<footer><a href="https://openapi.twse.com.tw/">證交所</a> · <a href="https://www.tpex.org.tw/openapi/">櫃買中心</a> · <a href="https://taiwan-trade-planner.workspace-303424.chatgpt.site">選股資料來源</a></footer></main><script type="module" src="./market.js"></script></body></html>

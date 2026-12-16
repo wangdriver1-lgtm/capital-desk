@@ -1,0 +1,35 @@
+name: Public market website
+on:
+  push:
+    branches: [main]
+    paths: ['public-site/**', 'scripts/build-pages.mjs', '.github/workflows/market-pages.yml']
+  workflow_dispatch:
+  schedule:
+    - cron: '35 10 * * 1-5'
+permissions:
+  contents: read
+concurrency:
+  group: public-market-pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/build-pages.mjs
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .data/public-pages
+      - uses: actions/deploy-pages@v4
+        id: deploy
