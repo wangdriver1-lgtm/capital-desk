@@ -28,7 +28,23 @@ export class PaperTrading{
     const order={id:randomUUID(),code:instrument.code,name:instrument.name,instrument,side:input.side,tradeMode:input.tradeMode,trigger:input.trigger,quantityLots:input.quantityLots,upperPrice:['above','either'].includes(input.trigger)?input.upperPrice:null,lowerPrice:['below','either'].includes(input.trigger)?input.lowerPrice:null,validDate,status:'waiting',createdAt:new Date(this.now()).toISOString(),filledAt:null,fillPrice:null,triggeredBy:null};
     account.orders.unshift(order);this.expire();return order;
   }
-  cancel(userId,id){const order=this.account(userId).orders.find(o=>o.id===id);if(!order)throw Error('找不到你的模擬委託。');if(order.status!=='waiting')throw Error('此委託已結束，無法取消。');order.status='cancelled';order.cancelledAt=new Date(this.now()).toISOString();}
+  automate(userId,input){
+    const account=this.account(userId);
+    if(account.orders.some(o=>o.auto&&o.code===input.code&&o.status==='waiting'))throw Error('這檔股票已有進行中的自動模擬單。');
+    const {entryPrice,takeProfit,stopLoss,direction}=input;
+    if(!['above','below'].includes(direction)||![entryPrice,takeProfit,stopLoss].every(positive)||stopLoss>=entryPrice||takeProfit<=entryPrice)throw Error('請確認停損價低於進場價，且停利價高於進場價。');
+    const order=this.place(userId,{code:input.code,side:'buy',tradeMode:'cash',quantityLots:input.quantityLots,trigger:direction,upperPrice:entryPrice,lowerPrice:entryPrice});
+    order.auto={phase:'entry',entryPrice,takeProfit,stopLoss};
+    return order;
+  }
+  liquidate(userId,id){
+    const order=this.account(userId).orders.find(o=>o.id===id);
+    if(order?.auto?.phase!=='exit'||order.status!=='waiting')throw Error('找不到可出清的自動模擬持倉。');
+    if(order.trigger==='market')return;
+    order.trigger='market';
+    order.marketRequestedAt=new Date(this.now()).toISOString();
+  }
+  cancel(userId,id){const order=this.account(userId).orders.find(o=>o.id===id);if(!order)throw Error('找不到你的模擬委託。');if(order.status!=='waiting')throw Error('此委託已結束，無法取消。');if(order.auto?.phase==='exit')throw Error('請從自動出清區管理這筆持倉。');order.status='cancelled';order.cancelledAt=new Date(this.now()).toISOString();}
   expire(){let changed=false;for(const account of Object.values(this.accounts))for(const o of account.orders){if(o.status==='waiting'&&o.tradeMode==='dayTrade'&&this.now()>=Date.parse(`${o.validDate}T14:00:00+08:00`)){o.status='expired';changed=true;}}return changed;}
   instruments(){const map=new Map();for(const account of Object.values(this.accounts)){for(const instrument of account.watchlist)map.set(instrument.code,instrument);for(const order of account.orders)if(order.status==='waiting')map.set(order.code,order.instrument);}return [...map.values()];}
   ingest(snapshot){
@@ -36,21 +52,30 @@ export class PaperTrading{
     this.lastPollAt=new Date(this.now()).toISOString();this.error=null;let changed=this.expire();
     for(const quote of snapshot.quotes)this.quotes.set(quote.code,quote);
     for(const account of Object.values(this.accounts)){
+      const exits=[];
       for(const order of account.orders){
         if(order.status!=='waiting')continue;
         const quote=snapshot.quotes.find(q=>q.code===order.code),trade=quote?.trade,at=Date.parse(trade?.updatedAt),age=this.now()-at;
         if(!quote||!positive(trade?.price)||!Number.isFinite(at)||age< -5000||age>90000||at<Date.parse(order.createdAt)||quote.date!==taipeiDate(this.now())||trade.time<'09:00:00'||trade.time>'13:30:00')continue;
         if(order.tradeMode==='dayTrade'&&quote.date!==order.validDate)continue;
+        if(order.auto?.phase==='exit'&&(at<=Date.parse(order.auto.entryAt)||at<Date.parse(order.marketRequestedAt||order.createdAt)))continue;
         const reason=order.trigger==='market'?'market':(['above','either'].includes(order.trigger)&&trade.price>=order.upperPrice)?'upper':(['below','either'].includes(order.trigger)&&trade.price<=order.lowerPrice)?'lower':null;
         if(!reason)continue;
         order.status='filled';order.fillPrice=trade.price;order.filledAt=this.lastPollAt;order.tradeAt=trade.updatedAt;order.triggeredBy=reason;
+        if(order.auto?.phase==='entry'){
+          exits.push({id:randomUUID(),code:order.code,name:order.name,instrument:order.instrument,quantityLots:order.quantityLots,
+            side:'sell',tradeMode:'cash',trigger:'either',upperPrice:order.auto.takeProfit,lowerPrice:order.auto.stopLoss,
+            validDate:null,status:'waiting',createdAt:this.lastPollAt,filledAt:null,fillPrice:null,triggeredBy:null,
+            auto:{...order.auto,phase:'exit',entryId:order.id,entryAt:trade.updatedAt,entryFill:trade.price}});
+        }
         account.fills.unshift({id:randomUUID(),orderId:order.id,code:order.code,name:order.name,side:order.side,tradeMode:order.tradeMode,quantityLots:order.quantityLots,price:trade.price,amount:trade.price*order.quantityLots*1000,tradeAt:trade.updatedAt,filledAt:this.lastPollAt,triggeredBy:reason});changed=true;
       }
+      account.orders.unshift(...exits);
       account.fills=account.fills.slice(0,1000);
       const pending=account.orders.filter(o=>o.status==='waiting'),finished=account.orders.filter(o=>o.status!=='waiting').slice(0,2000);account.orders=[...pending,...finished].sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
     }
     return changed;
   }
-  snapshot(userId,counts=[]){const account=this.account(userId);return {watchlist:account.watchlist,orders:account.orders.slice(0,300).map(({instrument,...order})=>order),fills:account.fills.slice(0,300),quotes:account.watchlist.map(s=>this.quotes.get(s.code)).filter(Boolean),counts:counts.filter(c=>account.watchlist.some(s=>s.code===c.code)),lastPollAt:this.lastPollAt,error:this.error,refreshSeconds:15};}
+  snapshot(userId,counts=[]){const account=this.account(userId);return {autoOrders:account.orders.filter(o=>o.auto&&o.status==="waiting").map(({instrument,...order})=>order),watchlist:account.watchlist,orders:account.orders.slice(0,300).map(({instrument,...order})=>order),fills:account.fills.slice(0,300),quotes:account.watchlist.map(s=>this.quotes.get(s.code)).filter(Boolean),counts:counts.filter(c=>account.watchlist.some(s=>s.code===c.code)),lastPollAt:this.lastPollAt,error:this.error,refreshSeconds:15};}
   serialize(){return {version:1,accounts:this.accounts};}
 }

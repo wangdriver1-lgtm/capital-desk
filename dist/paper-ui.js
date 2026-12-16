@@ -31,8 +31,39 @@ export function initPaperUI({toast}){
       select.replaceChildren(...state.watchlist.map(s=>{const option=document.createElement('option');option.value=s.code;option.textContent=`${s.name} ${s.code}`;return option;}));
       if(!state.watchlist.length){const option=document.createElement('option');option.value='';option.textContent='先新增監控股票';select.append(option);}else if(state.watchlist.some(s=>s.code===selected))select.value=selected;
     }
-    $('#paper-order-submit').disabled=busy||!state.watchlist.length;renderOrders();if(detailCode&&$('#paper-stock-dialog').open)renderDetail();
+    renderAuto();$('#paper-order-submit').disabled=busy||!state.watchlist.length;renderOrders();if(detailCode&&$('#paper-stock-dialog').open)renderDetail();
     const fills=$('#paper-fills');fills.replaceChildren();for(const fill of state.fills.slice(0,50)){const row=document.createElement('tr');cell(row,time(fill.filledAt));cell(row,instrumentButton(fill));cell(row,sides[fill.side],fill.side==='buy'?'positive':'negative');cell(row,number(fill.quantityLots));cell(row,number(fill.price));cell(row,number(fill.amount));cell(row,reasons[fill.triggeredBy]);fills.append(row);}if(!state.fills.length)blank(fills,7,'尚無模擬成交；只有委託建立後的新鮮盤中行情才可能觸發。');
+  }
+  function renderAuto(){
+    const select=$('#auto-code'),previous=select.value,reference=$('#paper-order-code');
+    if(select.innerHTML!==reference.innerHTML){
+      select.replaceChildren(...Array.from(reference.options,o=>o.cloneNode(true)));
+      if(state.watchlist.some(s=>s.code===previous))select.value=previous;
+    }
+    $('#auto-submit').disabled=busy||!state.watchlist.length;
+    const body=$('#auto-active');body.replaceChildren();
+    for(const order of state.autoOrders||[]){
+      const entry=order.auto.phase==='entry',queued=order.trigger==='market',row=document.createElement('tr');
+      cell(row,instrumentButton(order));cell(row,entry?'待進場':queued?'等待出清成交':'已持倉');cell(row,number(order.quantityLots));
+      cell(row,entry?condition(order):number(order.auto.entryFill));cell(row,number(order.auto.takeProfit)+' ／ '+number(order.auto.stopLoss));
+      const button=document.createElement('button');button.className='outline';button.type='button';button.disabled=busy||queued;
+      button.textContent=entry?'取消進場':queued?'已送出清':'下一筆行情全數出清';
+      button.onclick=()=>autoControl({action:entry?'cancel':'liquidate',id:order.id},entry?'已取消待進場規則。':'已設定下一筆有效行情全數模擬出清。');
+      cell(row,button);body.append(row);
+    }
+    if(!body.children.length)blank(body,6,'目前沒有待進場規則或自動模擬持倉。');
+  }
+  async function autoControl(payload,message){
+    if(busy)return;
+    $('#auto-message').textContent='';
+    const ok=await control(payload);
+    $('#auto-message').textContent=ok?message:$('#paper-order-error').textContent;
+  }
+  $('#auto-form').onsubmit=e=>{
+    e.preventDefault();
+    const entryPrice=Number($('#auto-entry').value),takeProfit=Number($('#auto-profit').value),stopLoss=Number($('#auto-loss').value);
+    if(!(stopLoss<entryPrice&&entryPrice<takeProfit)){$('#auto-message').textContent='請設定停損價 < 進場價 < 停利價。';return;}
+    void autoControl({action:'automate',code:$('#auto-code').value,direction:$('#auto-direction').value,entryPrice,takeProfit,stopLoss,quantityLots:Number($('#auto-qty').value)},'規則已啟用，等待盤中行情。');
   }
   function openDetail(instrument){detailCode=instrument.code;detail=null;detailPage=1;$('#paper-stock-title').textContent=`${instrument.name} ${instrument.code}・大量買賣紀錄`;$('#paper-stock-min').value=state.monitor?.thresholdLots||100;$('#paper-stock-side').value='all';$('#paper-stock-error').textContent='';renderDetail();if(!$('#paper-stock-dialog').open)$('#paper-stock-dialog').showModal();void loadDetail(true);}
   function renderDetail(){
@@ -56,11 +87,11 @@ export function initPaperUI({toast}){
   $('#paper-stock-prev').onclick=()=>{detailPage--;renderDetail();};$('#paper-stock-next').onclick=()=>{detailPage++;renderDetail();};$('#paper-stock-refresh').onclick=()=>{void update();void loadDetail();};
   $('#paper-stock-dialog').addEventListener('close',()=>{detailCode=null;detail=null;detailRequest++;detailLoading=false;});
   function renderOrders(){if(!state)return;const filter=$('#paper-order-filter').value,orders=state.orders.filter(o=>filter==='all'||o.status===filter),pages=Math.max(1,Math.ceil(orders.length/20));page=Math.min(page,pages);const body=$('#paper-orders');body.replaceChildren();
-    for(const order of orders.slice((page-1)*20,page*20)){const row=document.createElement('tr');cell(row,time(order.createdAt));cell(row,instrumentButton(order));cell(row,`${sides[order.side]}／${order.tradeMode==='dayTrade'?`當沖 ${order.validDate}`:'一般'}`,order.side==='buy'?'positive':'negative');cell(row,number(order.quantityLots));cell(row,condition(order));cell(row,statuses[order.status]);cell(row,number(order.fillPrice));const action=cell(row,'');if(order.status==='waiting'){const button=document.createElement('button');button.className='outline';button.textContent='取消模擬單';button.onclick=()=>control({action:'cancel',id:order.id});action.append(button);}else action.textContent='—';body.append(row);}
+    for(const order of orders.slice((page-1)*20,page*20)){const row=document.createElement('tr');cell(row,time(order.createdAt));cell(row,instrumentButton(order));cell(row,`${sides[order.side]}／${order.tradeMode==='dayTrade'?`當沖 ${order.validDate}`:'一般'}`,order.side==='buy'?'positive':'negative');cell(row,number(order.quantityLots));cell(row,condition(order));cell(row,(order.auto?(order.auto.phase==='entry'?'自動進場・':'自動出清・'):'')+statuses[order.status]);cell(row,number(order.fillPrice));const action=cell(row,'');if(order.status==='waiting'&&order.auto?.phase!=='exit'){const button=document.createElement('button');button.className='outline';button.textContent='取消模擬單';button.onclick=()=>control({action:'cancel',id:order.id});action.append(button);}else action.textContent='—';body.append(row);}
     if(!orders.length)blank(body,8,'尚無符合此狀態的模擬委託。');$('#paper-orders-page').textContent=`共 ${orders.length} 筆・第 ${page}/${pages} 頁（每頁 20 筆）`;$('#paper-orders-prev').disabled=page<=1;$('#paper-orders-next').disabled=page>=pages;
   }
   async function update(){if(fetching||busy)return;fetching=true;const started=revision;try{const result=await request();if(started===revision){state=result;render();}}catch(error){if(started===revision)$('#paper-error').textContent=error.message;}finally{fetching=false;}}
-  async function control(body){if(busy)return false;busy=true;revision++;$('#paper-add-submit').disabled=true;$('#paper-confirm-submit').disabled=true;try{state=await request(body);render();return true;}catch(error){$('#paper-error').textContent=error.message;$('#paper-order-error').textContent=error.message;return false;}finally{busy=false;$('#paper-add-submit').disabled=false;$('#paper-confirm-submit').disabled=false;if(state)$('#paper-order-submit').disabled=!state.watchlist.length;}}
+  async function control(body){if(busy)return false;busy=true;revision++;$('#paper-add-submit').disabled=true;$('#paper-confirm-submit').disabled=true;try{state=await request(body);render();return true;}catch(error){$('#paper-error').textContent=error.message;$('#paper-order-error').textContent=error.message;return false;}finally{busy=false;$('#paper-add-submit').disabled=false;$('#paper-confirm-submit').disabled=false;if(state){$('#paper-order-submit').disabled=!state.watchlist.length;renderAuto();}}}
   $('#paper-add-form').onsubmit=async event=>{event.preventDefault();if(await control({action:'add',code:$('#paper-add-code').value.trim()})){$('#paper-add-code').value='';toast('已新增個人監控卡片。');}};
   function showFields(){const trigger=$('#paper-order-trigger').value,dayTrade=$('#paper-order-mode').value==='dayTrade';for(const [name,show]of [['upper',['above','either'].includes(trigger)],['lower',['below','either'].includes(trigger)],['date',dayTrade]]){$(`#paper-${name}-label`).hidden=!show;$(`#paper-order-${name}`).required=show;}}
   $('#paper-order-trigger').onchange=showFields;$('#paper-order-mode').onchange=showFields;

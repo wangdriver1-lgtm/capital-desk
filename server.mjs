@@ -97,6 +97,8 @@ export function createServer({port=8787,market=createMarketData(),monitor=new Vo
         if(body.action==='add'){const universe=await market.universe(),instrument=universe.instruments.find(s=>s.code===String(body.code));if(!instrument)throw Error('請輸入官方清單中的上市／上櫃個股代碼。');paper.add(user.id,instrument);}
         else if(body.action==='remove')paper.remove(user.id,String(body.code));
         else if(body.action==='place')paper.place(user.id,body);
+        else if(body.action==='automate')paper.automate(user.id,body);
+        else if(body.action==='liquidate')paper.liquidate(user.id,body.id);
         else if(body.action==='cancel')paper.cancel(user.id,String(body.id));
         else throw Error('不支援的模擬交易操作。');
         await persistPaper();json(res,200,paperState(user.id));void pollPaper();return;
