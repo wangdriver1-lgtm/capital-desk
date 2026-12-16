@@ -1,11 +1,18 @@
-import {mkdir,copyFile,writeFile} from 'node:fs/promises';
+import {mkdir,copyFile,writeFile,readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const output=path.join(root,'.data','public-pages');
 await mkdir(output,{recursive:true});
-for(const asset of ['index.html','market.css','market.js','paper.js'])await copyFile(path.join(root,'public-site',asset),path.join(output,asset));
+for(const asset of ['market.css','market.js','paper.js','public-runtime.js','profile.js'])await copyFile(path.join(root,'public-site',asset),path.join(output,asset));
+for(const asset of ['style.css','auth.css','app.js','account-ui.js','planner.js','monitor-ui.js','monitor-ranking.js','paper-ui.js'])await copyFile(path.join(root,'dist',asset),path.join(output,asset));
+const html=await readFile(path.join(root,'dist/index.html'),'utf8');
+await writeFile(path.join(output,'index.html'),html.replace('<html lang','<html data-host="pages" lang').replaceAll('href="/','href="./').replace('src="/app.js"','src="./app.js"')
+  .replace('</nav>','<a class="nav" href="./quotes.html">全部商品查詢</a></nav>')
+  .replace('臺灣證券交易所 MIS','交易所日行情快照').replace('每 30 秒查詢一次','依資料日期更新').replace('上市股票與 ETF','上市、上櫃股票與 ETF'));
+const quick=await readFile(path.join(root,'public-site/index.html'),'utf8');
+await writeFile(path.join(output,'quotes.html'),quick.replace('<header>','<header><a style="color:white" href="./">返回工作台</a>'));
 const endpoints=[
   ['上市','https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL',['Code','Name','ClosingPrice','OpeningPrice','HighestPrice','LowestPrice','TradeVolume']],
   ['上櫃','https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes',['SecuritiesCompanyCode','CompanyName','Close','Open','High','Low','TradingShares']]
@@ -29,8 +36,18 @@ await writeFile(path.join(output,'quotes.json'),JSON.stringify({rows}));
 try{
   const s=await get('https://taiwan-trade-planner.workspace-303424.chatgpt.site/screen');
   if(!s.basis&&!s.asOf)throw Error('缺少選股日期');
-  const picks=(s.picks??(s.pick?[s.pick]:[])).map(({code,name})=>({code,name}));
+  const picks=(s.picks??(s.pick?[s.pick]:[])).map(({code,name,volume,volumeRatio,plan})=>({code,name,volume,volumeRatio,plan}));
   await writeFile(path.join(output,'screen.json'),JSON.stringify({basis:s.basis||s.asOf,nextTradingDate:s.nextTradingDate,coverage:s.coverage,total:s.total,reason:s.reason,picks}));
 }catch{console.warn('今日未能更新選股資料，沿用現有快照（如有）。');}
+const available=[];
+await mkdir(path.join(output,'profiles'),{recursive:true});
+await Promise.all(['2330','2317','2454','2308','2881','0050'].map(async code=>{
+  const sections=await Promise.allSettled(['quote','context'].map(s=>get('https://taiwan-trade-planner.workspace-303424.chatgpt.site/'+s+'?code='+code)));
+  const profile={};
+  if(sections[0].value?.code===code)profile.quote=sections[0].value;
+  if(sections[1].value?.asOf)profile.context=sections[1].value;
+  if(Object.keys(profile).length){available.push(code);await writeFile(path.join(output,'profiles',code+'.json'),JSON.stringify(profile));}
+}));
+await writeFile(path.join(output,'profile-index.json'),JSON.stringify(available));
 await writeFile(path.join(output,'.nojekyll'),'');
 console.log('準備完成：'+rows.length+' 檔公開日行情。');

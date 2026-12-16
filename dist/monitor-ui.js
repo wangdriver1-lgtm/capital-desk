@@ -6,7 +6,7 @@ const when=value=>value?new Date(value).toLocaleString('zh-TW',{timeZone:'Asia/T
 const sideText={buy:'買入訊號（推估）',sell:'賣出訊號（推估）',unknown:'方向未明'};
 function cell(row,value,className=''){const td=document.createElement('td');td.append(value instanceof Node?value:String(value));td.className=className;row.append(td);}
 function empty(body,span,message){body.replaceChildren();const row=document.createElement('tr');const td=document.createElement('td');td.colSpan=span;td.className='empty';td.textContent=message;row.append(td);body.append(row);}
-export function initMonitor({toast}){
+export function initMonitor({toast,fetch:fetch=globalThis.fetch.bind(globalThis),pages=null}){
   let state=null,busy=false,fetching=false,clientError=null,revision=0,page=1,ranked=[];
   let selection=new Set(),selectionDirty=false;
   const pageSize=50;
@@ -33,7 +33,7 @@ export function initMonitor({toast}){
     const scan=state.scan;$('#monitor-progress').max=scan?.totalBatches||1;$('#monitor-progress').value=scan?.completedBatches||0;
     $('#monitor-coverage').textContent=scan?`${scan.active?'本輪查詢中':scan.interrupted?'查詢已中止':'本輪已完成'}：${scan.completedBatches}/${scan.totalBatches} 批，回傳 ${scan.received}/${scan.totalStocks} 檔，缺漏 ${scan.missing} 檔，失敗 ${scan.failedBatches} 批`:'勾選並套用清單後才查詢；首次資料僅建立基準';
     $('#monitor-pause').disabled=busy||!state.running;$('#monitor-start').disabled=busy;$('#monitor-clear').disabled=busy;
-    ranked=rankMonitorStocks(state);renderRanking();
+    if(pages)pages.monitorStatus();ranked=rankMonitorStocks(state);renderRanking();
     renderEvents();
   }
   function renderRanking(){
@@ -84,7 +84,7 @@ export function initMonitor({toast}){
     }catch{toast('讀取紀錄失敗，請稍後再試。');}
   };
   request().then(s=>{state=s;$('#threshold-lots').value=s.config.thresholdLots;render();}).catch(()=>{$('#monitor-error').textContent='監控服務尚未就緒，請重新啟動本機服務。';});
-  const timer=setInterval(()=>{if(!document.hidden&&!$('#monitor-view').hidden)update();},5000);
+  const timer=setInterval(()=>{if(!pages&&!document.hidden&&!$('#monitor-view').hidden)update();},5000);
   window.addEventListener('pagehide',()=>clearInterval(timer),{once:true});
   return {update};
 }

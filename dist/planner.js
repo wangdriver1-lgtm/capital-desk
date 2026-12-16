@@ -4,7 +4,10 @@ const el=(tag,text,cls)=>{const node=document.createElement(tag);if(text!=null)n
 function block(title){const node=el('section',null,'plan-block');node.append(el('h3',title));return node;}
 function metrics(pairs){const grid=el('dl',null,'plan-metrics');for(const [key,value] of pairs){const cell=el('div');cell.append(el('dt',key),el('dd',value??'—'));grid.append(cell);}return grid;}
 function table(headers,rows){const wrap=el('div',null,'plan-scroll'),t=el('table'),head=t.createTHead().insertRow(),body=t.createTBody();headers.forEach(h=>head.append(el('th',h)));rows.forEach(values=>{const row=body.insertRow();values.forEach(v=>row.insertCell().append(v instanceof Node?v:String(v??'—')));});wrap.append(t);return wrap;}
+let publicReader;
+export function setPlannerReader(reader){publicReader=reader;}
 async function read(section,code,signal){
+  if(publicReader)return publicReader(section,code,signal);
   const query=new URLSearchParams({section});if(code)query.set('code',code);
   const r=await fetch('/api/planner?'+query,{signal});
   if(r.status===401){location.assign('/login?next='+encodeURIComponent(location.pathname));throw Error('登入已到期');}
@@ -51,7 +54,8 @@ function renderQuote(box,q,item,request){
     };
   }
   draw(plot,q.dailyChart||q.bars);chart.append(tools,plot);box.append(chart);
-  const p=q.plan||{},levels=block('技術觀察價位');
+  if(!q.plan)return;
+  const p=q.plan,levels=block('技術觀察價位');
   levels.append(el('p',p.status),metrics([['支撐',fmt(p.support)],['停損參考',fmt(p.stop)],['第一目標',fmt(p.target)],['第二目標',fmt(p.secondTarget)]]));
   if(p.entries?.length)levels.append(table(['分批參考價','配置比重','報酬風險比'],p.entries.map(e=>[fmt(e.price),fmt(e.weight)+'%',fmt(e.ratio)])));
   box.append(levels);
@@ -99,7 +103,7 @@ export async function loadScreen(){
   finally{screening=false;btn.disabled=false;}
 }
 $('instrument-dialog').addEventListener('close',()=>{active?.abort();active=null;});
-$('screen-refresh').onclick=loadScreen;
-$('plan-lookup').onsubmit=event=>{
+if($('screen-refresh'))$('screen-refresh').onclick=loadScreen;
+if($('plan-lookup'))$('plan-lookup').onsubmit=event=>{
   event.preventDefault();openInstrument({code:$('plan-code').value.trim().toUpperCase()});
 };
