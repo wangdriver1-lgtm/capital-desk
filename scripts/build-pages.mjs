@@ -35,7 +35,22 @@ async function marketRows([market,url,fields]){
   });
   if(!rows.length)throw Error('無可用日行情：'+market);return rows;
 }
-const rows=(await Promise.all(endpoints.map(marketRows))).flat().sort((a,b)=>a.code.localeCompare(b.code));
+const results=await Promise.allSettled(endpoints.map(marketRows));
+let previous;
+const rows=[];
+for(const [index,result] of results.entries()){
+  if(result.status==='fulfilled'){
+    rows.push(...result.value);
+    continue;
+  }
+  const market=endpoints[index][0];
+  previous ??= await get('https://wangdriver1-lgtm.github.io/capital-desk/quotes.json');
+  const fallback=previous.rows.filter(row=>row.market===market && row.code && row.date);
+  if(!fallback.length)throw result.reason;
+  console.warn(market+'日行情暫時無法更新，沿用前次發佈的資料與日期。');
+  rows.push(...fallback);
+}
+rows.sort((a,b)=>a.code.localeCompare(b.code));
 await writeFile(path.join(output,'quotes.json'),JSON.stringify({rows}));
 try{
   const s=await get('https://taiwan-trade-planner.workspace-303424.chatgpt.site/screen');
