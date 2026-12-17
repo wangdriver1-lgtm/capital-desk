@@ -43,3 +43,5 @@
 .card-threshold label{flex:1;min-width:0;font-size:12px;color:#476354}
 .card-threshold input{box-sizing:border-box;display:block;width:100%;margin-top:5px;padding:8px;border:1px solid #c7d7cc;border-radius:6px;background:#fff;font:inherit;font-size:15px}
 .card-threshold button{height:36px;white-space:nowrap}
+
+#auto-form .auto-unit{grid-column:1/-1}#auto-form p{font-size:13px;line-height:1.6;color:#51655e;margin:0}

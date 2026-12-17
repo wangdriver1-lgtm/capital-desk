@@ -3,8 +3,8 @@ const $=s=>document.querySelector(s);
 const number=n=>n==null?'—':Number(n).toLocaleString('en-US',{maximumFractionDigits:2});
 const time=value=>value?new Date(value).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}):'等待行情';
 const statuses={waiting:'待觸發',filled:'已模擬成交',cancelled:'已取消',expired:'已到期'};
-const sides={buy:'買進',sell:'賣出'},reasons={close:'指定收盤價',market:'最新參考價',upper:'到達上界',lower:'到達下界'};
-function condition(o){if(o.trigger==='close')return '指定收盤價';return o.trigger==='market'?'下一筆最新參考價':o.trigger==='above'?`≥ ${number(o.upperPrice)}`:o.trigger==='below'?`≤ ${number(o.lowerPrice)}`:`≥ ${number(o.upperPrice)} 或 ≤ ${number(o.lowerPrice)}`;}
+const sides={buy:'買進',sell:'賣出'},reasons={buyCount:'大量買入次數達標',close:'指定收盤價',market:'最新參考價',upper:'到達上界',lower:'到達下界'};
+function condition(o){if(o.trigger==='buyCount')return '當日大量買入 ≥ '+number(o.auto.buyCount)+' 次';if(o.trigger==='close')return '指定收盤價';return o.trigger==='market'?'下一筆最新參考價':o.trigger==='above'?`≥ ${number(o.upperPrice)}`:o.trigger==='below'?`≤ ${number(o.lowerPrice)}`:`≥ ${number(o.upperPrice)} 或 ≤ ${number(o.lowerPrice)}`;}
 function cell(row,text,className=''){const td=document.createElement('td');td.append(text instanceof Node?text:String(text));td.className=className;row.append(td);return td;}
 function blank(body,colspan,message){const row=document.createElement('tr'),td=cell(row,message,'empty');td.colSpan=colspan;body.replaceChildren(row);}
 export function initPaperUI({toast,fetch:fetch=globalThis.fetch.bind(globalThis),pages=null}){
@@ -74,12 +74,17 @@ export function initPaperUI({toast,fetch:fetch=globalThis.fetch.bind(globalThis)
       select.replaceChildren(...Array.from(reference.options,o=>o.cloneNode(true)));
       if(state.watchlist.some(s=>s.code===previous))select.value=previous;
     }
+    updateEntryNote();
     $('#auto-submit').disabled=busy||!state.watchlist.length;
     const body=$('#auto-active');body.replaceChildren();
     for(const order of state.autoOrders||[]){
       const entry=order.auto.phase==='entry',queued=order.trigger==='market',row=document.createElement('tr');
       cell(row,instrumentButton(order));cell(row,entry?'待進場':queued?'等待出清成交':'已持倉');cell(row,number(order.quantityLots));
-      cell(row,entry?condition(order):number(order.auto.entryFill));cell(row,number(order.auto.takeProfit)+' ／ '+number(order.auto.stopLoss));
+      cell(row,entry?condition(order):number(order.auto.entryFill));
+      const unit=order.auto.exitMode==='percent'?'%':' 元';
+      const relative=['amount','percent'].includes(order.auto.exitMode);
+      const targets=(relative?'+':'')+number(order.auto.takeProfit)+unit+' ／ '+(relative?'−':'')+number(order.auto.stopLoss)+unit;
+      cell(row,targets+(!entry&&relative?'（觸發價 '+number(order.upperPrice)+' ／ '+(order.lowerPrice>0?number(order.lowerPrice):'低於成本可虧範圍')+'）':''));
       const button=document.createElement('button');button.className='outline';button.type='button';button.disabled=busy||queued;
       button.textContent=entry?'取消進場':queued?'已送出清':'下一筆行情全數出清';
       button.onclick=()=>autoControl({action:entry?'cancel':'liquidate',id:order.id},entry?'已取消待進場規則。':'已設定下一筆有效行情全數模擬出清。');
@@ -93,12 +98,44 @@ export function initPaperUI({toast,fetch:fetch=globalThis.fetch.bind(globalThis)
     const ok=await control(payload);
     $('#auto-message').textContent=ok?message:$('#paper-order-error').textContent;
   }
+  function updateEntryNote(){
+    const code=$('#auto-code').value;
+    const count=state?.counts.find(c=>c.code===code)?.buy||0;
+    $('#auto-entry-note').textContent=$('#auto-direction').value==='buyCount'
+      ?'此卡片今日已累計 '+number(count)+' 次。每日重新計數，已達標時等下一筆有效成交。'
+      :'以符合條件的第一筆有效盤中成交價模擬買入。';
+  }
+  function updateExitNote(){
+    const amount=$('#auto-exit-mode').value==='amount';
+    const unit=amount?'（元）':'（%）';
+    $('#auto-profit-label').textContent='停利'+unit;
+    $('#auto-loss-label').textContent='停損'+unit;
+    $('#auto-loss').max=amount?'':'99.99';
+    $('#auto-exit-note').textContent=(amount?'整筆損益按價差 × 張數 × 1,000 計算。':'以實際模擬買入價計算漲跌幅。')+'停利、停損皆填正數，任一達標即全數出清，未扣稅費。';
+  }
+  $('#auto-direction').onchange=()=>{
+    const input=$('#auto-entry'),count=$('#auto-direction').value==='buyCount';
+    if(count!==(input.step==='1'))input.value='';
+    input.min=count?'1':'0.0001';
+    input.step=count?'1':'any';
+    $('#auto-entry-label').textContent=count?'大量買入次數（次）':'進場價（元）';
+    updateEntryNote();
+  };
+  $('#auto-code').onchange=updateEntryNote;
+  $('#auto-exit-mode').onchange=()=>{
+    $('#auto-profit').value=$('#auto-loss').value='';
+    updateExitNote();
+  };
+  updateExitNote();
   $('#auto-form').onsubmit=e=>{
     e.preventDefault();
-    const entryPrice=Number($('#auto-entry').value),takeProfit=Number($('#auto-profit').value),stopLoss=Number($('#auto-loss').value);
-    if(!(stopLoss<entryPrice&&entryPrice<takeProfit)){$('#auto-message').textContent='請設定停損價 < 進場價 < 停利價。';return;}
-    void autoControl({action:'automate',code:$('#auto-code').value,direction:$('#auto-direction').value,entryPrice,takeProfit,stopLoss,quantityLots:Number($('#auto-qty').value)},'規則已啟用，等待盤中行情。');
-  }
+    const direction=$('#auto-direction').value;
+    const value=$('#auto-entry').valueAsNumber;
+    const entry=direction==='buyCount'?{buyCount:value}:{entryPrice:value};
+    void autoControl({action:'automate',code:$('#auto-code').value,direction,...entry,
+      exitMode:$('#auto-exit-mode').value,takeProfit:$('#auto-profit').valueAsNumber,
+      stopLoss:$('#auto-loss').valueAsNumber,quantityLots:$('#auto-qty').valueAsNumber},'規則已啟用，等待盤中行情。');
+  };
   function openDetail(instrument){detailCode=instrument.code;detail=null;detailPage=1;$('#paper-stock-title').textContent=`${instrument.name} ${instrument.code}・大量買賣紀錄`;$('#paper-stock-min').value=pages?(state.monitor?.thresholdLots||100):1;$('#paper-stock-side').value='all';$('#paper-stock-error').textContent='';renderDetail();if(!$('#paper-stock-dialog').open)$('#paper-stock-dialog').showModal();void loadDetail(true);}
   function renderDetail(){
     if(!detailCode)return;const quote=state?.quotes.find(q=>q.code===detailCode),monitor=state?.monitor;

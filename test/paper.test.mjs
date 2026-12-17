@@ -15,6 +15,42 @@ test('invalid bounds, fractional quantities and invalid calendar dates are rejec
 test('paper ledger survives serialization without restoring stale quote prices',()=>{const {paper,advance}=setup();paper.place('alice',order());advance(30000);paper.ingest(snapshot());const restored=new PaperTrading({saved:JSON.parse(JSON.stringify(paper.serialize()))});assert.equal(restored.snapshot('alice').fills.length,1);assert.equal(restored.snapshot('alice').watchlist.length,1);assert.equal(restored.snapshot('alice').quotes.length,0);});
 
 const rule={code:'2330',quantityLots:2,direction:'below',entryPrice:100,takeProfit:110,stopLoss:90};
+test('count entry uses the card threshold and exits at a percentage of the observed fill',()=>{
+  const {paper,advance}=setup();
+  const sample=(price,time,volumeLots)=>{
+    advance(10000);
+    const batch=snapshot(price,time);
+    batch.quotes[0].trade.volumeLots=volumeLots;
+    paper.ingest(batch);
+  };
+  paper.setThreshold('alice','2330',50);
+  sample(97,'10:00:10',50);
+  sample(98,'10:00:20',50);
+  paper.automate('alice',{...rule,direction:'buyCount',buyCount:2,exitMode:'percent',takeProfit:5,stopLoss:2});
+  assert.throws(()=>paper.remove('alice','2330'));
+  sample(99,'10:00:30',49);
+  assert.equal(paper.snapshot('alice').fills.length,0);
+  sample(100,'10:00:40',50);
+  const [exit]=paper.snapshot('alice').autoOrders;
+  assert.equal(exit.upperPrice,105);
+  assert.equal(exit.lowerPrice,98);
+  sample(98,'10:00:50',1);
+  assert.deepEqual(paper.snapshot('alice').fills.map(f=>f.triggeredBy),['lower','buyCount']);
+});
+test('amount exits use total position and actual fill across restart',()=>{
+  const {paper,advance}=setup();
+  paper.automate('alice',{...rule,exitMode:'amount',takeProfit:1000,stopLoss:400});
+  advance(30000);
+  paper.ingest(snapshot(97));
+  const restored=new PaperTrading({saved:structuredClone(paper.serialize()),now:()=>base+60000});
+  const [exit]=restored.snapshot('alice').autoOrders;
+  assert.equal(exit.upperPrice,97.5);
+  assert.equal(exit.lowerPrice,96.8);
+  restored.ingest(snapshot(97.49,'10:00:45'));
+  assert.equal(restored.snapshot('alice').fills.length,1);
+  restored.ingest(snapshot(97.5,'10:01:00'));
+  assert.equal(restored.snapshot('alice').fills[0].triggeredBy,'upper');
+});
 for(const [exitPrice,reason] of [[112,'upper'],[88,'lower']]){
  test('automatic position closes once at fresh observed '+reason+' price across restart',()=>{
    const {paper,advance}=setup();

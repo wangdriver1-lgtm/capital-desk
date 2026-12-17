@@ -116,7 +116,7 @@ export function init(){
   setup.style.cssText='max-width:min(440px,90vw);margin:auto;padding:24px;border:0;border-radius:16px;line-height:1.8';
   setup.innerHTML='<h2>連接 Windows 背景服務</h2>'+
     '<p>安裝一次，往後登入 Windows 時自動執行。允許瀏覽器存取本機網路後，重新開啟這個網站就會自動進入本機工作台。</p>'+
-    '<p><a href="https://github.com/wangdriver1-lgtm/capital-desk/releases/download/desktop-v1.0.0/CapitalDesk-Setup.exe">下載 Windows 64 位元安裝套件</a></p>'+
+    '<p><a href="https://github.com/wangdriver1-lgtm/capital-desk/releases/download/desktop-v1.1.0/CapitalDesk-Setup.exe">下載 Windows 64 位元安裝套件</a></p>'+
     '<p>監控可直接使用。群益登入需另行<a href="https://www.capital.com.tw/apiforum/downloads" target="_blank" rel="noopener">安裝官方 64 位元 COM</a>。本機紀錄依 Windows 使用者保存，公開版的瀏覽器紀錄可由「切回公開版」查看。</p>'+
     '<p><a id="desktop-open" rel="noreferrer">已安裝，直接開啟本機版 ↗</a></p>'+
     '<a href="http://127.0.0.1:8787/login" rel="noreferrer">開啟舊版本機服務</a> <button class="outline" type="button">關閉</button>';

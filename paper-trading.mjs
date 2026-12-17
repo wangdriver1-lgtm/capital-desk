@@ -4,6 +4,13 @@ const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;
 function validateCardThreshold(lots){
   if(!Number.isInteger(lots)||lots<1||lots>1000000)throw Error('大量門檻須為 1 至 1,000,000 的整數張數。');
 }
+function exitPrices(order,fill){
+  const {exitMode,takeProfit,stopLoss}=order.auto;
+  if(!exitMode||exitMode==='price')return {upperPrice:takeProfit,lowerPrice:stopLoss};
+  const unit=exitMode==='percent'?fill/100:1/(order.quantityLots*1000);
+  return {upperPrice:Number((fill+takeProfit*unit).toPrecision(14)),
+    lowerPrice:Number((fill-stopLoss*unit).toPrecision(14))};
+}
 export class PaperTrading{
   constructor({saved=null,now=()=>Date.now()}={}){
     if(saved&&(saved.version!==1||!saved.accounts||typeof saved.accounts!=='object'||Array.isArray(saved.accounts)))throw Error('模擬委託紀錄格式不正確');
@@ -21,6 +28,8 @@ export class PaperTrading{
   }
   remove(userId,code){
     const account=this.account(userId);
+    if(account.orders.some(o=>o.code===code&&o.trigger==='buyCount'&&o.status==='waiting'))
+      throw Error('此卡片有等待大量買入次數的規則，請先取消進場。');
     account.watchlist=account.watchlist.filter(s=>s.code!==code);
     if(account.cardHistory)delete account.cardHistory[code];
   }
@@ -80,10 +89,19 @@ export class PaperTrading{
   automate(userId,input){
     const account=this.account(userId);
     if(account.orders.some(o=>o.auto&&o.code===input.code&&o.status==='waiting'))throw Error('這檔股票已有進行中的自動模擬單。');
-    const {entryPrice,takeProfit,stopLoss,direction}=input;
-    if(!['above','below'].includes(direction)||![entryPrice,takeProfit,stopLoss].every(positive)||stopLoss>=entryPrice||takeProfit<=entryPrice)throw Error('請確認停損價低於進場價，且停利價高於進場價。');
-    const order=this.place(userId,{code:input.code,side:'buy',tradeMode:'cash',quantityLots:input.quantityLots,trigger:direction,upperPrice:entryPrice,lowerPrice:entryPrice});
-    order.auto={phase:'entry',entryPrice,takeProfit,stopLoss};
+    const {entryPrice,buyCount,takeProfit,stopLoss,direction,exitMode='price'}=input;
+    const byCount=direction==='buyCount';
+    if(byCount){
+      if(!Number.isSafeInteger(buyCount)||buyCount<1)throw Error('大量買入次數須為正整數。');
+    }else if(!['above','below'].includes(direction)||!positive(entryPrice))throw Error('請確認進場條件與進場價。');
+    if(!['percent','amount','price'].includes(exitMode)||!positive(takeProfit)||!positive(stopLoss))
+      throw Error('停利及停損都須輸入正數。');
+    if(exitMode==='percent'&&stopLoss>=100)throw Error('停損百分比須低於 100%。');
+    if(exitMode==='price'&&(byCount||stopLoss>=entryPrice||takeProfit<=entryPrice))
+      throw Error('請確認停損價低於進場價，且停利價高於進場價。');
+    const order=this.place(userId,{code:input.code,side:'buy',tradeMode:'cash',quantityLots:input.quantityLots,trigger:byCount?'market':direction,upperPrice:entryPrice,lowerPrice:entryPrice});
+    order.trigger=direction;
+    order.auto={phase:'entry',entryPrice:byCount?null:entryPrice,buyCount:byCount?buyCount:null,exitMode,takeProfit,stopLoss};
     return order;
   }
   liquidate(userId,id){
@@ -99,6 +117,7 @@ export class PaperTrading{
   ingest(snapshot){
     if(snapshot.stale||snapshot.batchError){this.error='部分模擬交易參考行情暫時無法更新。';return false;}
     this.lastPollAt=new Date(this.now()).toISOString();this.error=null;let changed=this.expire();
+    if(this.observeCards(snapshot))changed=true;
     for(const quote of snapshot.quotes){
       const latest=quote.trade?.price!=null?{...quote,price:quote.trade.price,updatedAt:quote.trade.updatedAt}:quote;
       this.quotes.set(quote.code,latest);
@@ -111,12 +130,18 @@ export class PaperTrading{
         if(!quote||!positive(trade?.price)||!Number.isFinite(at)||age< -5000||age>90000||at<Date.parse(order.createdAt)||quote.date!==taipeiDate(this.now())||trade.time<'09:00:00'||trade.time>'13:30:00')continue;
         if(order.tradeMode==='dayTrade'&&quote.date!==order.validDate)continue;
         if(order.auto?.phase==='exit'&&(at<=Date.parse(order.auto.entryAt)||at<Date.parse(order.marketRequestedAt||order.createdAt)))continue;
-        const reason=order.trigger==='market'?'market':(['above','either'].includes(order.trigger)&&trade.price>=order.upperPrice)?'upper':(['below','either'].includes(order.trigger)&&trade.price<=order.lowerPrice)?'lower':null;
+        let reason=null;
+        if(order.trigger==='buyCount'){
+          const count=account.cardHistory?.[order.code]?.days?.[quote.date]?.[order.code]?.buy||0;
+          if(count>=order.auto.buyCount&&at>Date.parse(order.createdAt))reason='buyCount';
+        }else if(order.trigger==='market')reason='market';
+        else if(['above','either'].includes(order.trigger)&&trade.price>=order.upperPrice)reason='upper';
+        else if(['below','either'].includes(order.trigger)&&trade.price<=order.lowerPrice)reason='lower';
         if(!reason)continue;
         order.status='filled';order.fillPrice=trade.price;order.filledAt=this.lastPollAt;order.tradeAt=trade.updatedAt;order.triggeredBy=reason;
         if(order.auto?.phase==='entry'){
           exits.push({id:randomUUID(),code:order.code,name:order.name,instrument:order.instrument,quantityLots:order.quantityLots,
-            side:'sell',tradeMode:'cash',trigger:'either',upperPrice:order.auto.takeProfit,lowerPrice:order.auto.stopLoss,
+            side:'sell',tradeMode:'cash',trigger:'either',...exitPrices(order,trade.price),
             validDate:null,status:'waiting',createdAt:this.lastPollAt,filledAt:null,fillPrice:null,triggeredBy:null,
             auto:{...order.auto,phase:'exit',entryId:order.id,entryAt:trade.updatedAt,entryFill:trade.price}});
         }

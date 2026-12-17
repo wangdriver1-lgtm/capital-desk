@@ -46,8 +46,7 @@ export function createServer({port=8787,market={...createMarketData(),allQuotes:
       const scan=market.cardQuotes||market.allQuotes;
       const progress=await scan.call(market,{instruments,signal:paperController.signal,onBatch:batch=>{
         if(closed)return;
-        const changed=paper.observeCards(batch);
-        if(paper.ingest(batch)||changed)void persistPaper();
+        if(paper.ingest(batch))void persistPaper();
       }});
       if(progress?.missing)paper.error='部分卡片未取得行情，保留上次報價與時間。';
     }catch{paper.error='無法更新卡片行情，待觸發委託不會使用舊價成交。';}
