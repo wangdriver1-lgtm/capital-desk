@@ -9,7 +9,7 @@ function empty(body,span,message){body.replaceChildren();const row=document.crea
 export function initMonitor({toast,fetch:fetch=globalThis.fetch.bind(globalThis),pages=null}){
   let state=null,busy=false,fetching=false,clientError=null,revision=0,page=1,ranked=[];
   let selection=new Set(),selectionDirty=false;
-  const pageSize=50;
+  const pageSize=40;
   async function request(action=null,extra={}){
     const response=await fetch(action?'/api/monitor/control':extra.export?'/api/monitor?export=1':'/api/monitor',{method:action?'POST':'GET',headers:action?{'Content-Type':'application/json','X-Capital-Client':'workspace'}:{},body:action?JSON.stringify({action,...extra}):undefined,signal:AbortSignal.timeout(20000)});
     if(response.status===401){location.assign('/login?next=/monitor');throw Error('登入已到期，請重新登入。');}
@@ -39,12 +39,13 @@ export function initMonitor({toast,fetch:fetch=globalThis.fetch.bind(globalThis)
   function renderRanking(){
     if(!state)return;
     const query=$('#monitor-stock-search').value.trim().toLowerCase(),market=$('#monitor-market-filter').value,hits=$('#monitor-hits-only').checked;
-    const filtered=ranked.filter(r=>(r.code+r.name).toLowerCase().includes(query)&&(market==='all'||r.market===market)&&(!hits||r.buy>0)&&(!$('#monitor-selected-only').checked||selection.has(r.code))).sort((a,b)=>Number(selection.has(b.code))-Number(selection.has(a.code))||a.rank-b.rank);
+    const applied=new Set(state.config.symbols);
+    const filtered=ranked.filter(r=>(r.code+r.name).toLowerCase().includes(query)&&(market==='all'||r.market===market)&&(!hits||r.buy>0)&&(!$('#monitor-selected-only').checked||selection.has(r.code))).sort((a,b)=>Number(applied.has(b.code))-Number(applied.has(a.code))||a.rank-b.rank);
     const pages=Math.max(1,Math.ceil(filtered.length/pageSize));page=Math.min(page,pages);
     const body=$('#monitor-stocks');body.replaceChildren();
     for(const item of filtered.slice((page-1)*pageSize,page*pageSize)){
-      const row=document.createElement('tr'),q=item.quote;row.classList.toggle('monitor-selected-row',selection.has(item.code));const chooseCell=document.createElement('td'),choose=document.createElement('input');choose.type='checkbox';choose.checked=selection.has(item.code);choose.disabled=busy;choose.setAttribute('aria-label',`監控 ${item.name} ${item.code}`);choose.onchange=()=>{if(choose.checked)selection.add(item.code);else selection.delete(item.code);selectionDirty=true;page=1;render();};chooseCell.append(choose);row.append(chooseCell);cell(row,num(item.rank));cell(row,instrumentButton(item));cell(row,item.market==='otc'?'上櫃':'上市');cell(row,num(q?.price));cell(row,num(q?.volumeLots));
-      cell(row,num(item.buy),'positive count-cell');cell(row,num(item.sell),'negative count-cell');cell(row,num(item.unknown));cell(row,!state.config.symbols.includes(item.code)?(selection.has(item.code)?'已勾選，尚未套用':'未勾選，不查詢'):!selection.has(item.code)?'取消勾選尚未套用，仍監控':!state.running?'等待開始':q?.status||'本輪尚未查詢');cell(row,when(q?.tradeAt));body.append(row);
+      const row=document.createElement('tr'),q=item.quote;row.classList.toggle('monitor-selected-row',selection.has(item.code));const chooseCell=document.createElement('td'),choose=document.createElement('input');choose.type='checkbox';choose.checked=selection.has(item.code);choose.disabled=busy;choose.setAttribute('aria-label',`監控 ${item.name} ${item.code}`);choose.onchange=()=>{if(choose.checked)selection.add(item.code);else selection.delete(item.code);selectionDirty=true;render();};chooseCell.append(choose);row.append(chooseCell);cell(row,num(item.rank));cell(row,instrumentButton(item));cell(row,item.market==='otc'?'上櫃':'上市');cell(row,num(q?.price));cell(row,num(q?.volumeLots));
+      cell(row,num(item.buy),'positive count-cell');cell(row,num(item.sell),'negative count-cell');cell(row,num(item.unknown));cell(row,!applied.has(item.code)?(selection.has(item.code)?'已勾選，尚未套用':'未勾選，不查詢'):!selection.has(item.code)?'取消勾選尚未套用，仍監控':!state.running?'等待開始':q?.status||'本輪尚未查詢');cell(row,when(q?.tradeAt));body.append(row);
     }
     if(!filtered.length)empty(body,11,'沒有符合條件的個股。');
     $('#monitor-page-info').textContent=`共 ${filtered.length} 檔・第 ${page} / ${pages} 頁（每頁 ${pageSize} 檔）`;
