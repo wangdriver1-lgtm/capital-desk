@@ -1,0 +1,8 @@
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="CapitalDesk.IsolationTest" version="1.0.0.0" processorArchitecture="amd64"/>
+  <file name="MissingForIsolationTest.dll">
+    <comClass clsid="{AC30BAB5-194A-4515-A8D3-6260749F8577}" threadingModel="Apartment"/>
+    <comClass clsid="{72D98963-03E9-42AB-B997-BB2E5CCE78DD}" threadingModel="Apartment"/>
+    <comClass clsid="{E7BCB8BB-E1F0-4F6F-A944-2679195E5807}" threadingModel="Apartment"/>
+  </file>
+</assembly>

@@ -78,7 +78,7 @@ export function createMarketData({fetcher=fetch,now=()=>Date.now(),batchSize=50,
       for(let i=0;i<batches.length;i++){
         if(signal?.aborted)throw Error('全市場掃描已取消');
         if(i&&batchDelayMs)await sleep(batchDelayMs,undefined,{signal});
-        const batch=batches[i],url=new URL(MIS);url.searchParams.set('ex_ch',batch.map(s=>s.channel).join('|'));url.searchParams.set('json','1');url.searchParams.set('delay','0');
+        const batch=batches[i],url=new URL(MIS);url.searchParams.set('ex_ch',batch.map(s=>s.channel).join('|'));url.searchParams.set('json','1');url.searchParams.set('delay','0');url.searchParams.set('_',String(now()));
         try{
           const payload=await json(url);if(signal?.aborted)throw Error('全市場掃描已取消');
           if(payload.rtcode!=='0000'||!Array.isArray(payload.msgArray))throw Error('行情批次回傳格式不正確');

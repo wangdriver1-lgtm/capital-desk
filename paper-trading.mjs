@@ -1,15 +1,64 @@
 import {randomUUID} from 'node:crypto';
-import {taipeiDate} from './volume-monitor.mjs';
+import {taipeiDate,VolumeMonitor} from './volume-monitor.mjs';
 const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;
+function validateCardThreshold(lots){
+  if(!Number.isInteger(lots)||lots<1||lots>1000000)throw Error('大量門檻須為 1 至 1,000,000 的整數張數。');
+}
 export class PaperTrading{
   constructor({saved=null,now=()=>Date.now()}={}){
     if(saved&&(saved.version!==1||!saved.accounts||typeof saved.accounts!=='object'||Array.isArray(saved.accounts)))throw Error('模擬委託紀錄格式不正確');
     this.accounts=saved?.accounts||{};this.now=now;this.quotes=new Map();this.lastPollAt=null;this.error=null;
+    this.cardMonitors=new WeakMap();
   }
   account(userId){return this.accounts[userId]??={watchlist:[],orders:[],fills:[]};}
   pinEvent(userId,id,pinned){if(typeof id!=='string'||!id.length||id.length>256||typeof pinned!=='boolean')throw Error('置頂紀錄格式不正確。');const account=this.account(userId),pins=account.pinnedEventIds||[];if(pinned&&!pins.includes(id)&&pins.length>=200)throw Error('最多可置頂 200 筆紀錄，請先取消部分置頂。');account.pinnedEventIds=pinned?[...new Set([...pins,id])]:pins.filter(value=>value!==id);}
-  add(userId,instrument){const account=this.account(userId);if(account.watchlist.some(s=>s.code===instrument.code))throw Error('此股票已在你的監控卡片中。');if(account.watchlist.length>=12)throw Error('每位使用者最多同時監看 12 檔股票。');account.watchlist.push(instrument);}
-  remove(userId,code){const account=this.account(userId);account.watchlist=account.watchlist.filter(s=>s.code!==code);}
+  add(userId,instrument,thresholdLots){
+    const account=this.account(userId);
+    if(account.watchlist.some(s=>s.code===instrument.code))throw Error('此股票已在你的監控卡片中。');
+    if(account.watchlist.length>=12)throw Error('每位使用者最多同時監看 12 檔股票。');
+    if(thresholdLots!==undefined)validateCardThreshold(thresholdLots);
+    account.watchlist.push({...instrument,thresholdLots});
+  }
+  remove(userId,code){
+    const account=this.account(userId);
+    account.watchlist=account.watchlist.filter(s=>s.code!==code);
+    if(account.cardHistory)delete account.cardHistory[code];
+  }
+  setThreshold(userId,code,lots){
+    const card=this.account(userId).watchlist.find(s=>s.code===code);
+    if(!card)throw Error('請先新增監控卡片。');
+    validateCardThreshold(lots);
+    card.thresholdLots=lots;
+  }
+  cardMonitor(account,card){
+    let monitor=this.cardMonitors.get(card);
+    if(!monitor){
+      monitor=new VolumeMonitor({now:this.now,saved:account.cardHistory?.[card.code]});
+      monitor.start({scope:'selected',instruments:[{code:card.code,name:card.name,market:card.market}],thresholdLots:card.thresholdLots||100});
+      this.cardMonitors.set(card,monitor);
+    }
+    monitor.config.thresholdLots=card.thresholdLots||100;
+    return monitor;
+  }
+  observeCards(batch){
+    if(batch.stale||batch.batchError)return false;
+    let changed=false;
+    for(const account of Object.values(this.accounts)){
+      for(const card of account.watchlist){
+        const quote=batch.quotes.find(q=>q.code===card.code);
+        if(!quote?.trade)continue;
+        const monitor=this.cardMonitor(account,card);
+        const before=monitor.events[0];
+        monitor.ingest({quotes:[quote]});
+        if(before!==monitor.events[0]){
+          account.cardHistory??={};
+          account.cardHistory[card.code]=monitor.serialize();
+          changed=true;
+        }
+      }
+    }
+    return changed;
+  }
   place(userId,input){
     const account=this.account(userId),instrument=account.watchlist.find(s=>s.code===input.code);
     if(!instrument)throw Error('請先將股票新增至即時監控卡片。');
@@ -50,7 +99,10 @@ export class PaperTrading{
   ingest(snapshot){
     if(snapshot.stale||snapshot.batchError){this.error='部分模擬交易參考行情暫時無法更新。';return false;}
     this.lastPollAt=new Date(this.now()).toISOString();this.error=null;let changed=this.expire();
-    for(const quote of snapshot.quotes)this.quotes.set(quote.code,quote);
+    for(const quote of snapshot.quotes){
+      const latest=quote.trade?.price!=null?{...quote,price:quote.trade.price,updatedAt:quote.trade.updatedAt}:quote;
+      this.quotes.set(quote.code,latest);
+    }
     for(const account of Object.values(this.accounts)){
       const exits=[];
       for(const order of account.orders){

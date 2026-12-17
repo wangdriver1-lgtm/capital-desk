@@ -14,6 +14,20 @@ from datetime import datetime, timezone
 requests = queue.Queue()
 
 
+def portable_object(library, coclass, interface):
+    import ctypes
+    from comtypes import GUID
+    from comtypes.server import IClassFactory
+
+    factory = ctypes.POINTER(IClassFactory)()
+    get_factory = library.DllGetClassObject
+    get_factory.argtypes = [ctypes.POINTER(GUID), ctypes.POINTER(GUID),
+                            ctypes.POINTER(ctypes.POINTER(IClassFactory))]
+    get_factory.restype = ctypes.HRESULT
+    get_factory(coclass._reg_clsid_, IClassFactory._iid_, ctypes.byref(factory))
+    return factory.CreateInstance(interface=interface)
+
+
 def registered_skcom():
     import winreg
     # SKCenterLib, in the registry view matching this Python process.
@@ -66,14 +80,21 @@ class Bridge:
             self.dll_directory = os.add_dll_directory(os.path.dirname(dll))
             self.dll_handle = ctypes.WinDLL(dll)
             import comtypes.client as client
-            client.GetModule(dll)
-            import comtypes.gen.SKCOMLib as sk
+            portable = os.environ.get('CAPITAL_PORTABLE') == '1'
+            if portable:
+                client.gen_dir = None
+            sk = client.GetModule(dll)
             self.client, self.sk = client, sk
-            self.center = client.CreateObject(sk.SKCenterLib, interface=sk.ISKCenterLib)
-            self.reply = client.CreateObject(sk.SKReplyLib, interface=sk.ISKReplyLib)
-            self.quote = client.CreateObject(sk.SKQuoteLib, interface=sk.ISKQuoteLib)
-            self.reply_events = client.GetEvents(self.reply, ReplyEvents())
-            self.quote_events = client.GetEvents(self.quote, QuoteEvents(self))
+            def create(coclass, interface):
+                if portable:
+                    return portable_object(self.dll_handle, coclass, interface)
+                return client.CreateObject(coclass, interface=interface)
+
+            self.center = create(sk.SKCenterLib, sk.ISKCenterLib)
+            self.reply = create(sk.SKReplyLib, sk.ISKReplyLib)
+            self.quote = create(sk.SKQuoteLib, sk.ISKQuoteLib)
+            self.reply_events = client.GetEvents(self.reply, ReplyEvents(), interface=sk.SKReplyLib._outgoing_interfaces_[0])
+            self.quote_events = client.GetEvents(self.quote, QuoteEvents(self), interface=sk.SKQuoteLib._outgoing_interfaces_[0])
             self.initialized = True
         except ImportError:
             raise ValueError('缺少 comtypes，請執行 py -m pip install -r requirements.txt。') from None
@@ -82,6 +103,8 @@ class Bridge:
                 raise ValueError('Windows 應用程式控制原則封鎖 SKCOM.dll（錯誤 4551）。即使已註冊元件，仍無法載入；請洽群益提供相容且受信任的元件。') from None
             raise ValueError('無法載入 SKCOM 或相依 DLL。請確認元件與 Python 位元相符，並保留官方套件中的相依檔案。') from None
         except Exception:
+            if os.environ.get('CAPITAL_PORTABLE') == '1':
+                raise ValueError('無法啟用內建群益元件。請在命令列執行 CapitalDesk-Portable.exe --self-test 檢查。') from None
             raise ValueError('無法載入 SKCOM。請確認 DLL 已註冊，且 Python 與 DLL 的 32/64 位元一致。') from None
 
     def check(self, code, operation):
@@ -168,6 +191,11 @@ class Bridge:
         action = request['action']
         if action == 'check_component':
             self.initialize()
+            if os.environ.get('CAPITAL_PORTABLE') == '1':
+                message = self.center.SKCenterLib_GetReturnCodeMessage(0)
+                if not message:
+                    raise ValueError('群益元件未回傳狀態訊息。')
+                return {'ready': True, 'apiMessage': message}
             return {'ready': True}
         if action == 'login':
             return self.login(request)

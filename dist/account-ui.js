@@ -4,6 +4,13 @@ export async function initAccountUI(){
   async function request(path,body){const r=await fetch('/api/auth/'+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Capital-Client':'workspace'}:{},body:body?JSON.stringify(body):undefined});if(r.status===401){redirect();throw Error('登入已到期');}const data=await r.json();if(!r.ok)throw Error(data.error||'登入操作失敗');return data;}
   const session=await request('session');if(!session.user){redirect();throw Error('請先選擇登入模式');}
   $('#current-user').textContent=session.user.username;
+  if(location.port==='8789'){
+    const link=document.createElement('a');
+    link.className='nav';
+    link.href='https://wangdriver1-lgtm.github.io/capital-desk/?public=1#monitor';
+    link.textContent='切回公開版';
+    document.querySelector('nav').append(link);
+  }
   const logout=async()=>{await request('logout',{});location.replace('/login');};
   $('#logout').onclick=()=>logout().catch(()=>alert('登出失敗，請稍後再試。'));
   const status=document.createElement('span');status.className='broker-status';status.setAttribute('role','status');$('#current-user').before(status);

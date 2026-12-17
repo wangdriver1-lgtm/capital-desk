@@ -87,23 +87,42 @@ export function monitorStatus(state){
   $('monitor-coverage').textContent='每分鐘更新 · 只查詢已套用的股票 · 背景分頁可能延遲';
 }
 export function init(){
+  const desktop='http://127.0.0.1:8789/desktop/';
+  const destination=()=>({'#market':'/','#screen':'/screen'}[location.hash]||'/monitor');
+  const openDesktop=()=>desktop+'open?next='+encodeURIComponent(destination());
+  if(!new URLSearchParams(location.search).has('public') && /Windows/i.test(navigator.userAgent)){
+    const controller=new AbortController();
+    const cancel=()=>controller.abort();
+    // A late permission response must not interrupt work in the public workspace.
+    window.addEventListener('pointerdown',cancel,{once:true});
+    window.addEventListener('keydown',cancel,{once:true});
+    fetch(desktop+'ready',{credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',
+      signal:AbortSignal.any([controller.signal,AbortSignal.timeout(30000)])})
+      .then(response=>response.ok?response.json():null)
+      .then(info=>{
+        if(!controller.signal.aborted&&info?.application==='capital-desk'&&info.protocol===1)location.replace(openDesktop());
+      }).catch(()=>{}).finally(()=>{
+        window.removeEventListener('pointerdown',cancel);
+        window.removeEventListener('keydown',cancel);
+      });
+  }
   document.querySelector('.monitor-explanation strong').textContent='分鐘成交量監控 · 免安裝 COM';
   document.querySelector('.monitor-explanation p').textContent='每分鐘向鉅亨網查詢勾選的代碼。已結束的一分鐘內，總成交張數達門檻即記一次。相鄰分鐘收盤價上升推估為買入，下降推估為賣出，持平則方向未明。無法識別單筆大單。';
   document.querySelector('.monitor-automation p:last-child').textContent='請保持此分頁開啟。啟用後平日台北時間 09:00 至 13:35 自動查詢。休市或缺少近期成交時不計數。';
   document.querySelector('.monitor-help').textContent='首次查詢只建立基準。資料可能延遲，間隔缺漏時重建基準。統計保留在此分頁，關閉分頁即停止。';
   $('current-user').textContent='公開行情訪客';
-  $('logout').textContent='群益登入與本機版';
+  $('logout').textContent='連接本機版';
   const setup=document.createElement('dialog');
   setup.style.cssText='max-width:min(440px,90vw);margin:auto;padding:24px;border:0;border-radius:16px;line-height:1.8';
-  setup.innerHTML='<h2>在 Windows 使用群益 COM</h2>'+
-    '<p>公開網站無法檢查這台電腦的元件。請先啟動本機服務，再開啟本機版驗證。</p>'+
-    '<ol><li><a href="https://github.com/wangdriver1-lgtm/capital-desk/archive/refs/heads/main.zip">下載工作台 ZIP</a> 並解壓縮。</li>'+
-    '<li>安裝 Node.js 20 以上版本。群益登入另需 Python 3，位元須與元件相同。執行 <b>start.cmd</b>，首次設定請按 Y 安裝 comtypes。</li>'+
-    '<li>保持命令視窗開啟。本機版會自動檢查已註冊的 SKCOM.dll。僅使用公開行情監控時可選訪客模式。</li></ol>'+
-    '<a href="http://127.0.0.1:8787/login" target="_blank" rel="noopener noreferrer">已啟動，開啟本機版 ↗</a> <button class="outline" type="button">關閉</button>';
+  setup.innerHTML='<h2>連接 Windows 背景服務</h2>'+
+    '<p>安裝一次，往後登入 Windows 時自動執行。允許瀏覽器存取本機網路後，重新開啟這個網站就會自動進入本機工作台。</p>'+
+    '<p><a href="https://github.com/wangdriver1-lgtm/capital-desk/releases/download/desktop-v1.0.0/CapitalDesk-Setup.exe">下載 Windows 64 位元安裝套件</a></p>'+
+    '<p>監控可直接使用。群益登入需另行<a href="https://www.capital.com.tw/apiforum/downloads" target="_blank" rel="noopener">安裝官方 64 位元 COM</a>。本機紀錄依 Windows 使用者保存，公開版的瀏覽器紀錄可由「切回公開版」查看。</p>'+
+    '<p><a id="desktop-open" rel="noreferrer">已安裝，直接開啟本機版 ↗</a></p>'+
+    '<a href="http://127.0.0.1:8787/login" rel="noreferrer">開啟舊版本機服務</a> <button class="outline" type="button">關閉</button>';
   document.body.append(setup);
   setup.querySelector('button').onclick=()=>setup.close();
-  $('logout').onclick=()=>setup.showModal();
+  $('logout').onclick=()=>{$('desktop-open').href=openDesktop();setup.showModal();};
   status();
   $('paper-order-mode').disabled=true;$('paper-order-trigger').disabled=true;
   $('paper-order-trigger').options[0].text='最近收盤價（瀏覽器模擬）';
