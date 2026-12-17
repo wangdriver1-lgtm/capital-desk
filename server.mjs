@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {spawn} from 'node:child_process';
 import {readFile,mkdir,writeFile,rename} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
@@ -159,6 +160,21 @@ export function createServer({port=8787,market=createMarketData(),monitor=new Vo
   return server;
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  const port=Number(process.env.PORT||8787);
+  const address=`http://127.0.0.1:${port}`;
+  const openRequested=process.argv.includes('--open') && process.platform==='win32';
+  function openMonitor(){
+    const browser=spawn('explorer.exe',[address+'/monitor'],{stdio:'ignore',windowsHide:true});
+    browser.on('error',()=>console.error('Open '+address+'/monitor in your browser.'));
+    browser.unref();
+  }
+  const session=openRequested ? await fetch(address+'/api/auth/session',{redirect:'error',signal:AbortSignal.timeout(2000)})
+    .then(response=>response.json()).catch(()=>null) : null;
+  if(session?.provider==='capital')openMonitor();
+  else await startWorkspace({port,address,openRequested,openMonitor});
+}
+
+async function startWorkspace({port,address,openRequested,openMonitor}){
   const dataDirectory=path.join(root,'.data'),dataFile=path.join(dataDirectory,'volume-monitor.json');
   let saved=null;try{saved=JSON.parse(await readFile(dataFile,'utf8'));}catch(error){if(error.code!=='ENOENT')process.stderr.write('Monitor history could not be read; check .data/volume-monitor.json.\n');}
   const saveMonitor=async data=>{await mkdir(dataDirectory,{recursive:true});await writeFile(dataFile+'.tmp',JSON.stringify(data),'utf8');await rename(dataFile+'.tmp',dataFile);};
@@ -171,9 +187,11 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
   const paperFile=path.join(dataDirectory,'paper-trading.json');let savedPaper=null;
   try{savedPaper=JSON.parse(await readFile(paperFile,'utf8'));}catch(error){if(error.code!=='ENOENT')throw Error('模擬委託資料無法讀取，服務不會清除原紀錄。');}
   const savePaper=async data=>{await mkdir(dataDirectory,{recursive:true});await writeFile(paperFile+'.tmp',JSON.stringify(data),{encoding:'utf8',mode:0o600});await rename(paperFile+'.tmp',paperFile);};
-  const port=Number(process.env.PORT||8787),server=createServer({port,monitor:new VolumeMonitor({saved,selectedOnly:true}),saveMonitor,initializeAllMarket:true,auth,paper:new PaperTrading({saved:savedPaper}),savePaper,schedule:new MarketOpenScheduler({saved:savedSchedule}),saveSchedule});
-  server.listen(port,'127.0.0.1',()=>process.stdout.write(`Public market workspace: http://127.0.0.1:${port}\n`));
+  const server=createServer({port,monitor:new VolumeMonitor({saved,selectedOnly:true}),saveMonitor,initializeAllMarket:true,auth,paper:new PaperTrading({saved:savedPaper}),savePaper,schedule:new MarketOpenScheduler({saved:savedSchedule}),saveSchedule});
+  server.listen(port,'127.0.0.1',()=>{
+    console.log('Public market workspace: '+address+'/monitor');
+    if(openRequested)openMonitor();
+  });
   server.on('error',err=>{process.stderr.write(err.code==='EADDRINUSE'?`Port ${port} is already in use.\n`:'Server could not start.\n');process.exitCode=1;});
   for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close(()=>process.exit(0)));
 }
-
