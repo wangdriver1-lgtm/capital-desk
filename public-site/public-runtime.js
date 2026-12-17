@@ -71,7 +71,7 @@ export async function api(path,options={}){
 export function status(){
   $('notice-text').textContent='公開版顯示最近發佈的日行情。未連接本機群益服務，盤中報價、訊號與自動委託不更新。';
   $('mode-label').textContent='日行情快照';$('quote-state').textContent='依資料日期顯示最近收盤價';
-  $('side-status').textContent='公開日行情 · COM 未連線';
+  $('side-status').textContent='公開日行情 · COM 需本機版';
 }
 export function monitorStatus(){
   $('monitor-status').textContent='未連線 · 盤中監控不更新';
@@ -82,7 +82,19 @@ export function monitorStatus(){
   for(const id of ['monitor-start','monitor-pause','monitor-clear','monitor-auto-start','monitor-export'])$(id).disabled=true;
 }
 export function init(){
-  $('current-user').textContent='公開行情訪客';$('logout').textContent='群益登入未連線';$('logout').disabled=true;
+  $('current-user').textContent='公開行情訪客';
+  $('logout').textContent='群益登入與本機版';
+  const setup=document.createElement('dialog');
+  setup.style.cssText='max-width:min(440px,90vw);margin:auto;padding:24px;border:0;border-radius:16px;line-height:1.8';
+  setup.innerHTML='<h2>在 Windows 使用群益 COM</h2>'+
+    '<p>公開網站無法檢查這台電腦的元件。請先啟動本機服務，再開啟本機版驗證。</p>'+
+    '<ol><li><a href="https://github.com/wangdriver1-lgtm/capital-desk/archive/refs/heads/main.zip">下載工作台 ZIP</a> 並解壓縮。</li>'+
+    '<li>安裝 Node.js 20 以上版本。群益登入另需 Python 3，位元須與元件相同。執行 <b>start.cmd</b>，首次設定請按 Y 安裝 comtypes。</li>'+
+    '<li>保持命令視窗開啟。本機版會自動檢查已註冊的 SKCOM.dll。僅使用公開行情監控時可選訪客模式。</li></ol>'+
+    '<a href="http://127.0.0.1:8787/login" target="_blank" rel="noopener noreferrer">已啟動，開啟本機版 ↗</a> <button class="outline" type="button">關閉</button>';
+  document.body.append(setup);
+  setup.querySelector('button').onclick=()=>setup.close();
+  $('logout').onclick=()=>setup.showModal();
   $('notice-text').textContent='盤中行情未連線；公開日行情可繼續使用。';
   $('paper-order-mode').disabled=true;$('paper-order-trigger').disabled=true;
   $('paper-order-trigger').options[0].text='最近收盤價（瀏覽器模擬）';

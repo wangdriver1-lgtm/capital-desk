@@ -9,9 +9,9 @@ import {AuthService,AuthError} from './auth.mjs';
 // in process arguments, log output, environment, or persistent account records.
 export class SKCOMClient{
   constructor({python=process.env.CAPITAL_PYTHON||'py',dll=process.env.SKCOM_DLL,timeout=30000}={}){
-    if(!dll||!existsSync(dll))throw new AuthError('尚未設定可用的 SKCOM_DLL。請先安裝並註冊群益官方 SKCOM 元件，再設定 DLL 完整路徑。',503);
+    if(dll!==undefined && (!dll||!existsSync(dll)))throw new AuthError('指定的 SKCOM_DLL 路徑無效。請修正設定或移除路徑以自動偵測。',503);
     this.pending=new Map();this.sequence=0;this.alive=true;this.timeout=timeout;
-    this.child=spawn(python,[...(python==='py'?['-3']:[]),'-B',fileURLToPath(new URL('./bridge.py',import.meta.url))],{windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,SKCOM_DLL:dll}});
+    this.child=spawn(python,[...(python==='py'?['-3']:[]),'-B',fileURLToPath(new URL('./bridge.py',import.meta.url))],{windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,SKCOM_DLL:dll||''}});
     // SKCOM/runtime stderr may contain private information: discard, never relay.
     this.child.stderr.resume();
     this.lines=createInterface({input:this.child.stdout});

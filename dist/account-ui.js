@@ -14,7 +14,7 @@ export async function initAccountUI(){
     try{
       const result=await request('component-check',{});
       if(result.ready)await logout();
-      else alert('群益登入暫不可用。可繼續使用目前工作台的行情、監控與模擬功能。');
+      else alert(result.message||'群益登入暫不可用。可繼續使用目前工作台的行情、監控與模擬功能。');
     }catch{alert('暫時無法確認群益元件，請稍後再試。');}
     finally{check.disabled=false;}
   };

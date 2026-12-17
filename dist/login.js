@@ -16,7 +16,7 @@ async function checkComponent(){
     if(!response.ok)throw Error();
     const result=await response.json();
     componentReady=result.ready===true;
-    status.textContent=componentReady?result.message:'群益登入暫不可用。你可以繼續使用公開行情、選股、監控與模擬交易。';
+    status.textContent=result.message||'群益登入暫不可用。你可以繼續使用公開行情、選股、監控與模擬交易。';
     status.title=result.message||'';
     help.hidden=retry.hidden=componentReady;
   }catch{

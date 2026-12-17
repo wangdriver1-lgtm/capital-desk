@@ -14,6 +14,21 @@ from datetime import datetime, timezone
 requests = queue.Queue()
 
 
+def registered_skcom():
+    import winreg
+    # SKCenterLib, in the registry view matching this Python process.
+    key = r'SOFTWARE\Classes\CLSID\{AC30BAB5-194A-4515-A8D3-6260749F8577}\InprocServer32'
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as entry:
+            path = os.path.expandvars(winreg.QueryValueEx(entry, None)[0].strip('"'))
+    except OSError:
+        bits = 64 if sys.maxsize > 2**32 else 32
+        raise ValueError(f'找不到 {bits} 位元的群益 SKCenterLib 註冊資料。請確認 Python 與已註冊的 SKCOM 位元相同，或以 -SkcomDll 指定路徑。') from None
+    if os.path.basename(path).lower() != 'skcom.dll' or not os.path.isfile(path):
+        raise ValueError('Windows 註冊位置找不到 SKCOM.dll。請確認元件資料夾仍在原處，或重新註冊。')
+    return path
+
+
 def read_requests():
     for line in sys.stdin:
         try:
@@ -42,7 +57,7 @@ class Bridge:
             return
         if sys.platform != 'win32':
             raise ValueError('SKCOM 僅支援 Windows 電腦。')
-        dll = os.environ.get('SKCOM_DLL', '')
+        dll = os.environ.get('SKCOM_DLL') or registered_skcom()
         if not dll or not os.path.isfile(dll):
             raise ValueError('請設定 SKCOM_DLL 為已註冊的群益 SKCOM.dll 完整路徑。')
         try:
