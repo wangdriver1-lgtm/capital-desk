@@ -1,4 +1,5 @@
 import {profileReader,history} from './profile.js';
+import {control,snapshot} from './minute-monitor.js';
 
 const $=id=>document.getElementById(id);
 const key='capital-desk:pages:workspace:v1';
@@ -34,13 +35,19 @@ async function dispatch(path,options){
     const points=await history(url.searchParams.get('symbol'));return {points,warning:'歷史日線資料：FinMind。'};
   }
   if(url.pathname.startsWith('/api/monitor')){
+    const symbols=body.symbols ? [...new Set(body.symbols.filter(c=>roster.has(c)))] : s.symbols;
+    control(body,instruments(symbols),s);
+    const result=snapshot();
     if(body.action){
-      if(body.action!=='selection')throw Error('此功能需要本機盤中行情服務。');
-      s.symbols=[...new Set(body.symbols.filter(c=>roster.has(c)))];localStorage.setItem(key,JSON.stringify(s));
+      s.symbols=result.config.symbols;
+      s.thresholdLots=result.config.thresholdLots;
+      s.auto=result.automation.enabled;
+      localStorage.setItem(key,JSON.stringify(s));
     }
-    return {running:false,config:{scope:'selected',symbols:s.symbols,instruments:instruments(s.symbols),thresholdLots:100},availableInstruments:[...roster.values()].map(instrument),universe:{total:roster.size},date:'未連接盤中行情',events:[],counts:[],rows:[],pinnedEventIds:[],automation:{enabled:false}};
+    return {...result,availableInstruments:[...roster.values()].map(instrument),universe:{total:roster.size}};
   }
-  if(url.pathname==='/api/paper/events')return {events:[],date:'未連線',error:'盤中成交明細尚無資料。'};
+  const monitor=snapshot();
+  if(url.pathname==='/api/paper/events')return {events:monitor.events.filter(e=>e.code===url.searchParams.get('code')).sort((a,b)=>b.at-a.at),date:monitor.date,error:monitor.error};
   if(url.pathname.startsWith('/api/paper')){
     if(body.action==='add'){
       if(!roster.has(body.code))throw Error('查無這個商品代碼。');
@@ -60,7 +67,8 @@ async function dispatch(path,options){
       };
       if(navigator.locks)await navigator.locks.request('capital-desk:pages:paper:v1',save);else save();
     }else if(body.action)throw Error('條件委託需要本機盤中行情服務。');
-    return {watchlist:instruments(s.cards),quotes:s.cards.map(c=>roster.get(c)).filter(Boolean).map(daily),counts:[],fills:records(),orders:[],autoOrders:[],monitor:{running:false,thresholdLots:100}};
+    const quotes=s.cards.filter(code=>roster.has(code)).map(code=>monitor.rows.find(r=>r.code===code)||daily(roster.get(code)));
+    return {watchlist:instruments(s.cards),quotes,counts:monitor.counts,fills:records(),orders:[],autoOrders:[],monitor:{running:monitor.running,thresholdLots:monitor.config.thresholdLots,date:monitor.date}};
   }
   throw Error('目前功能未連線。');
 }
@@ -69,19 +77,20 @@ export async function api(path,options={}){
   catch(e){return Response.json({error:e.message},{status:400});}
 }
 export function status(){
-  $('notice-text').textContent='公開版顯示最近發佈的日行情。未連接本機群益服務，盤中報價、訊號與自動委託不更新。';
+  $('notice-text').textContent='行情總覽與手動模擬使用日收盤價。大量買賣監控採鉅亨網分鐘資料，可能延遲。請保持網頁開啟。';
   $('mode-label').textContent='日行情快照';$('quote-state').textContent='依資料日期顯示最近收盤價';
   $('side-status').textContent='公開日行情 · COM 需本機版';
 }
-export function monitorStatus(){
-  $('monitor-status').textContent='未連線 · 盤中監控不更新';
-  $('monitor-auto-status').textContent='未連線 · 開盤自動監控不可用';
-  $('monitor-coverage').textContent='可勾選與儲存商品，盤中訊號需本機服務。';
-  for(const id of ['monitor-buy-total','monitor-sell-total','monitor-unknown-total'])$(id).textContent='—';
-  $('monitor-scope').textContent='此處保留瀏覽器的選股清單。';
-  for(const id of ['monitor-start','monitor-pause','monitor-clear','monitor-auto-start','monitor-export'])$(id).disabled=true;
+export function monitorStatus(state){
+  if(state.status)$('monitor-status').textContent=state.status;
+  $('monitor-progress').hidden=true;
+  $('monitor-coverage').textContent='每分鐘更新 · 只查詢已套用的股票 · 背景分頁可能延遲';
 }
 export function init(){
+  document.querySelector('.monitor-explanation strong').textContent='分鐘成交量監控 · 免安裝 COM';
+  document.querySelector('.monitor-explanation p').textContent='每分鐘向鉅亨網查詢勾選的代碼。已結束的一分鐘內，總成交張數達門檻即記一次。相鄰分鐘收盤價上升推估為買入，下降推估為賣出，持平則方向未明。無法識別單筆大單。';
+  document.querySelector('.monitor-automation p:last-child').textContent='請保持此分頁開啟。啟用後平日台北時間 09:00 至 13:35 自動查詢。休市或缺少近期成交時不計數。';
+  document.querySelector('.monitor-help').textContent='首次查詢只建立基準。資料可能延遲，間隔缺漏時重建基準。統計保留在此分頁，關閉分頁即停止。';
   $('current-user').textContent='公開行情訪客';
   $('logout').textContent='群益登入與本機版';
   const setup=document.createElement('dialog');
@@ -95,7 +104,7 @@ export function init(){
   document.body.append(setup);
   setup.querySelector('button').onclick=()=>setup.close();
   $('logout').onclick=()=>setup.showModal();
-  $('notice-text').textContent='盤中行情未連線；公開日行情可繼續使用。';
+  status();
   $('paper-order-mode').disabled=true;$('paper-order-trigger').disabled=true;
   $('paper-order-trigger').options[0].text='最近收盤價（瀏覽器模擬）';
   const info=document.createElement('p');info.className='paper-subtitle';info.textContent='可依收盤價練習買賣；當沖、到價條件與自動出清未連線。紀錄保存在目前瀏覽器。';$('paper-order-form').before(info);

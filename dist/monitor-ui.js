@@ -33,7 +33,7 @@ export function initMonitor({toast,fetch:fetch=globalThis.fetch.bind(globalThis)
     const scan=state.scan;$('#monitor-progress').max=scan?.totalBatches||1;$('#monitor-progress').value=scan?.completedBatches||0;
     $('#monitor-coverage').textContent=scan?`${scan.active?'本輪查詢中':scan.interrupted?'查詢已中止':'本輪已完成'}：${scan.completedBatches}/${scan.totalBatches} 批，回傳 ${scan.received}/${scan.totalStocks} 檔，缺漏 ${scan.missing} 檔，失敗 ${scan.failedBatches} 批`:'勾選並套用清單後才查詢；首次資料僅建立基準';
     $('#monitor-pause').disabled=busy||!state.running;$('#monitor-start').disabled=busy;$('#monitor-clear').disabled=busy;
-    if(pages)pages.monitorStatus();ranked=rankMonitorStocks(state);renderRanking();
+    if(pages)pages.monitorStatus(state);ranked=rankMonitorStocks(state);renderRanking();
     renderEvents();
   }
   function renderRanking(){
@@ -78,12 +78,13 @@ export function initMonitor({toast,fetch:fetch=globalThis.fetch.bind(globalThis)
   $('#monitor-filter').onchange=renderEvents;
   $('#monitor-export').onclick=async()=>{
     try{const fresh=await request(null,{export:true});const events=fresh.events;if(!events.length){toast('當日尚無可匯出的觀測明細。');return;}
-      const values=[['成交時間','代碼','名稱','方向（推估）','成交價','撮合量（張）','觸發門檻（張）','觀測時間'],...events.map(e=>[when(e.tradeAt),e.code,e.name,sideText[e.side],e.price,e.volumeLots,e.thresholdLots,when(e.observedAt)])];
+      const values=[[pages?'分鐘起點':'成交時間','代碼','名稱','方向（推估）','成交價',pages?'分鐘成交量（張）':'撮合量（張）','觸發門檻（張）','觀測時間'],...events.map(e=>[when(e.tradeAt),e.code,e.name,sideText[e.side],e.price,e.volumeLots,e.thresholdLots,when(e.observedAt)])];
       const escape=v=>{let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};
       const blob=new Blob(['\ufeff'+values.map(row=>row.map(escape).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`大量成交觀測_${fresh.date}.csv`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast(`已匯出本機保留的 ${events.length} 筆當日觀測明細。`);
     }catch{toast('讀取紀錄失敗，請稍後再試。');}
   };
   request().then(s=>{state=s;$('#threshold-lots').value=s.config.thresholdLots;render();}).catch(()=>{$('#monitor-error').textContent='監控服務尚未就緒，請重新啟動本機服務。';});
+  if(pages)window.addEventListener('minute-update',update);
   const timer=setInterval(()=>{if(!pages&&!document.hidden&&!$('#monitor-view').hidden)update();},5000);
   window.addEventListener('pagehide',()=>clearInterval(timer),{once:true});
   return {update};

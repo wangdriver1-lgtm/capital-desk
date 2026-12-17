@@ -5,10 +5,14 @@ import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const output=path.join(root,'.data','public-pages');
 await mkdir(output,{recursive:true});
+await copyFile(path.join(root,'public-site','minute-monitor.js'),path.join(output,'minute-monitor.js'));
 for(const asset of ['market.css','market.js','paper.js','public-runtime.js','profile.js'])await copyFile(path.join(root,'public-site',asset),path.join(output,asset));
 for(const asset of ['style.css','auth.css','app.js','account-ui.js','planner.js','monitor-ui.js','monitor-ranking.js','paper-ui.js'])await copyFile(path.join(root,'dist',asset),path.join(output,asset));
 const html=await readFile(path.join(root,'dist/index.html'),'utf8');
 await writeFile(path.join(output,'index.html'),html.replace('<html lang','<html data-host="pages" lang').replaceAll('href="/','href="./').replace('src="/app.js"','src="./app.js"')
+  .replaceAll('最新撮合量','分鐘成交量').replaceAll('撮合量（張）','分鐘成交量（張）').replaceAll('撮合張數','分鐘張數')
+  .replaceAll('<th>成交時間','<th>分鐘起點').replace('監控清單由本機工作台共用。','清單儲存在此瀏覽器。')
+  .replace('一次撮合可能包含多筆委託','每分鐘成交量包含該分鐘內所有成交')
   .replace('</nav>','<a class="nav" href="./quotes.html">全部商品查詢</a></nav>')
   .replace('臺灣證券交易所 MIS','交易所日行情快照').replace('每 30 秒查詢一次','依資料日期更新').replace('上市股票與 ETF','上市、上櫃股票與 ETF'));
 const quick=await readFile(path.join(root,'public-site/index.html'),'utf8');

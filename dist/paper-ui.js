@@ -13,15 +13,19 @@ export function initPaperUI({toast,fetch:fetch=globalThis.fetch.bind(globalThis)
   async function request(body){const response=await fetch(body?'/api/paper/control':'/api/paper',{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Capital-Client':'workspace'}:{},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(30000)});if(response.status===401){location.assign('/login?next=/monitor');throw Error('登入已到期');}const result=await response.json();if(!response.ok)throw Error(result.error||'模擬交易操作失敗');return result;}
   function render(){if(!state)return;
     $('#paper-error').textContent=[state.error,state.storageError].filter(Boolean).join(' ');$('#paper-update-time').textContent=state.lastPollAt?`最近查詢 ${time(state.lastPollAt)}`:'參考行情每 15 秒查詢';
+    if(pages)$('#paper-update-time').textContent='已勾選個股顯示分鐘行情，模擬買賣使用日收盤價';
     const body=$('#paper-cards');body.replaceChildren();
     for(const instrument of state.watchlist){const quote=state.quotes.find(q=>q.code===instrument.code),count=state.counts.find(c=>c.code===instrument.code),change=quote?.price!=null&&quote.reference?(quote.price-quote.reference)/quote.reference*100:null;
       const card=document.createElement('article');card.className='paper-stock-card';card.innerHTML='<div class="paper-card-heading"><div><h3></h3><small></small></div><button class="icon-button" aria-label="移除監控卡片">×</button></div><span class="paper-card-price-label">最新成交價（元）</span><div class="paper-card-price"></div><div class="paper-card-counts"><span>大量買入 <b></b></span><span>大量賣出 <b></b></span></div><p class="paper-card-quote"></p><p class="paper-card-time"></p><button type="button" class="paper-card-detail">查看大量買賣時間與張數</button><div class="paper-card-actions"><button class="paper-buy">模擬買進</button><button class="paper-sell">模擬賣出</button></div>';
       card.querySelector('h3').append(instrumentButton(instrument));card.querySelector('small').textContent=`${instrument.code} · ${instrument.market==='otc'?'上櫃':'上市'}`;const price=card.querySelector('.paper-card-price');price.textContent=number(quote?.price);price.classList.add(change==null?'muted':change>=0?'positive':'negative');
-      if(pages){card.querySelector('.paper-card-price-label').textContent='最近收盤價（元）';}
+      if(pages){card.querySelector('.paper-card-price-label').textContent=quote?.tradeAt?'分鐘收盤價（元）':'最近收盤價（元）';}
       const counts=card.querySelectorAll('.paper-card-counts b');counts[0].textContent=number(count?.buy||0);counts[1].textContent=number(count?.sell||0);
       card.querySelector('.paper-card-quote').textContent=`最新撮合 ${number(quote?.trade?.volumeLots)} 張 · 買賣次數為推估`;
       card.querySelector('.paper-card-time').textContent=`行情時間 ${time(quote?.trade?.updatedAt||quote?.updatedAt)}${state.error?'（更新異常，保留原時間）':''}`;
-      if(pages){card.querySelector('.paper-card-quote').textContent='盤中撮合未連線';card.querySelector('.paper-card-time').textContent=quote?.date?'日行情 '+quote.date:'尚無收盤價';$('#paper-update-time').textContent='公開收盤快照';}
+      if(pages){
+        card.querySelector('.paper-card-quote').textContent=quote?.tradeAt?quote.status+' · '+number(quote.volumeLots)+' 張':'請在下方勾選並開始監控';
+        card.querySelector('.paper-card-time').textContent=quote?.tradeAt?time(quote.tradeAt):quote?.date?'日行情 '+quote.date:'尚無收盤價';
+      }
       const detailButton=card.querySelector('.paper-card-detail');detailButton.setAttribute('aria-label',`查看 ${instrument.name} ${instrument.code} 大量買賣紀錄`);detailButton.onclick=()=>openDetail(instrument);
       card.onclick=event=>{if(!event.target.closest('button,a,input,select'))openInstrument(instrument);};
       card.querySelector('.icon-button').setAttribute('aria-label',`移除 ${instrument.code} 監控卡片`);card.querySelector('.icon-button').onclick=()=>control({action:'remove',code:instrument.code});
@@ -71,7 +75,7 @@ export function initPaperUI({toast,fetch:fetch=globalThis.fetch.bind(globalThis)
   function renderDetail(){
     if(!detailCode)return;const quote=state?.quotes.find(q=>q.code===detailCode),monitor=state?.monitor;
     $('#paper-stock-price').textContent=quote?.price==null?'來源暫無成交價':`${number(quote.price)} 元`;
-    $('#paper-stock-time').textContent=`行情時間：${time(quote?.trade?.updatedAt||quote?.updatedAt)}（公開行情，非保證即時）`;
+    $('#paper-stock-time').textContent=`行情時間：${time(quote?.tradeAt||quote?.trade?.updatedAt||quote?.updatedAt)}（公開行情，非保證即時）`;
     $('#paper-stock-monitor').textContent=`${detail?.date||monitor?.date||'今日'} · 記錄門檻目前 ≥ ${number(monitor?.thresholdLots||detail?.thresholdLots)} 張 · ${monitor?.running?'監控中':'監控暫停，無新增訊號'}`;
     const minimum=Number($('#paper-stock-min').value),valid=Number.isInteger(minimum)&&minimum>=1&&minimum<=1000000,side=$('#paper-stock-side').value;
     const events=valid?(detail?.events||[]).filter(e=>e.volumeLots>=minimum&&(side==='all'||e.side===side)):[],pages=Math.max(1,Math.ceil(events.length/20));detailPage=Math.min(detailPage,pages);
@@ -101,6 +105,10 @@ export function initPaperUI({toast,fetch:fetch=globalThis.fetch.bind(globalThis)
   $('#paper-order-form').onsubmit=event=>{event.preventDefault();$('#paper-order-error').textContent='';const trigger=$('#paper-order-trigger').value;pending={action:'place',code:$('#paper-order-code').value,side:$('#paper-order-side').value,tradeMode:$('#paper-order-mode').value,quantityLots:Number($('#paper-order-qty').value),trigger,upperPrice:Number($('#paper-order-upper').value),lowerPrice:Number($('#paper-order-lower').value),validDate:$('#paper-order-date').value};if(trigger==='either'&&pending.lowerPrice>=pending.upperPrice){$('#paper-order-error').textContent='下界價格必須低於上界價格。';return;}const name=state.watchlist.find(s=>s.code===pending.code)?.name||pending.code;$('#paper-confirm-summary').textContent=`${name} ${pending.code}｜${sides[pending.side]} ${pending.quantityLots} 張｜${pending.tradeMode==='dayTrade'?`當沖 ${pending.validDate}`:'一般模擬單'}｜${(pages?'依最近收盤價立即記錄':condition(pending))}`;$('#paper-confirm-dialog').showModal();};
   $('#paper-confirm-submit').onclick=async()=>{if(!pending)return;const order=pending;pending=null;const ok=await control(order);$('#paper-confirm-dialog').close();if(ok)toast(pages?'已按最近收盤價記錄模擬成交。':'模擬單已建立，等待新的盤中行情達到條件。');};
   $('#paper-order-filter').onchange=()=>{page=1;renderOrders();};$('#paper-orders-prev').onclick=()=>{page--;renderOrders();};$('#paper-orders-next').onclick=()=>{page++;renderOrders();};
+  if(pages)window.addEventListener('minute-update',async()=>{
+    await update();
+    if($('#paper-stock-dialog').open)void loadDetail();
+  });
   showFields();update();const timer=setInterval(()=>{if(!pages&&!document.hidden&&!$('#monitor-view').hidden){void update();if($('#paper-stock-dialog').open)void loadDetail();}},5000);window.addEventListener('pagehide',()=>clearInterval(timer),{once:true});return {update};
 }
 
