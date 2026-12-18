@@ -1,4 +1,4 @@
-const $=id=>document.getElementById(id);
+const $=id=>globalThis.document?.getElementById(id);
 const fmt=n=>typeof n==='number'&&Number.isFinite(n)?n.toLocaleString('zh-TW',{maximumFractionDigits:2}):'—';
 const el=(tag,text,cls)=>{const node=document.createElement(tag);if(text!=null)node.textContent=text;if(cls)node.className=cls;return node;};
 function block(title){const node=el('section',null,'plan-block');node.append(el('h3',title));return node;}
@@ -16,44 +16,143 @@ async function read(section,code,signal){
 export function instrumentButton(item){
   const b=el('button',[item.name,item.code].filter(Boolean).join(' '),'plan-symbol');b.type='button';b.onclick=()=>openInstrument(item);return b;
 }
-let active;
-export function openInstrument(item){
+let active,overviewReader;
+export function setOverviewReader(reader){overviewReader=reader;}
+
+function candles(rows){
+  return Array.isArray(rows)?rows.filter(b=>b?.date&&[b.open,b.high,b.low,b.close].every(Number.isFinite)):[];
+}
+export function aggregate(rows,period){
+  const groups=new Map();
+  for(const b of candles(rows)){
+    const date=new Date(b.date+'T00:00:00Z');
+    if(!Number.isFinite(date.getTime()))continue;
+    date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+6)%7);
+    const key=period==='week'?date.toISOString().slice(0,10):b.date.slice(0,7);
+    const prev=groups.get(key);
+    if(!prev)groups.set(key,{...b});
+    else Object.assign(prev,{date:b.date,close:b.close,high:Math.max(prev.high,b.high),low:Math.min(prev.low,b.low)});
+  }
+  return [...groups.values()];
+}
+export function combineQuote(item,stock,daily,analysis){
+  const rows=candles(daily?.points);
+  const extended=candles(analysis?.dailyChart);
+  const remote=extended.length?extended:candles(analysis?.bars);
+  const chart=rows.length&&(!remote.length||rows.at(-1).date>remote.at(-1).date||
+    rows.at(-1).date===remote.at(-1).date&&rows.length>remote.length)?rows:remote;
+  const last=chart.at(-1);
+  const local=Number.isFinite(stock?.price)&&(!Number.isFinite(analysis?.price)||stock.date>=analysis.date||!analysis.date);
+  const recent=local?stock:analysis;
+  const fromHistory=last&&(!Number.isFinite(recent?.price)||last.date>recent.date);
+  if(!fromHistory&&!Number.isFinite(recent?.price)&&!stock?.date)return null;
+  const market=stock?.market||(stock?.exchange==='TPEx'?'otc':stock?.exchange==='TWSE'?'tse':analysis?.market||item.market);
+  return {...analysis,code:item.code,name:analysis?.name||stock?.name||item.name,market,
+    etf:analysis?.etf??String(item.code).startsWith('00'),dailyChart:chart,
+    price:fromHistory?last.close:recent?.price,date:fromHistory?last.date:recent?.date||stock?.date,
+    time:fromHistory?'':local?stock.quoteTime:analysis?.time,
+    priceType:fromHistory?'最近日線收盤':local?(publicReader?'最近收盤':'最近成交'):analysis?.priceType,
+    source:fromHistory?(chart===remote?analysis.source:publicReader?'FinMind 日成交':'交易所日成交'):local?(publicReader?'交易所日行情':stock.source||'交易所公開行情'):analysis?.source,
+    session:stock?.date&&stock.date===(fromHistory?last.date:recent?.date||stock.date)&&Number.isFinite(stock.open)?stock:last,
+    stale:!!(analysis?.stale||stock?.unavailable||daily?.stale)};
+}
+function renderActivity(box,quote){
+  const rows=quote.dailyChart.slice(-5).reverse();
+  if(!rows.length)return;
+  const section=block('近期日成交');
+  section.append(table(['交易日','開盤','最高','最低','收盤'],rows.map(b=>[b.date,fmt(b.open),fmt(b.high),fmt(b.low),fmt(b.close)])));
+  box.append(section);
+}
+export function openInstrument(item,retry=false){
   active?.abort();const request=new AbortController();active=request;
   const dialog=$('instrument-dialog'),qBox=$('plan-quote'),cBox=$('plan-context');
   $('instrument-title').textContent=[item.name,item.code].filter(Boolean).join(' ');
   qBox.textContent='正在載入行情與 K 線…';cBox.textContent='正在載入基本面與走勢分析…';
-  $('plan-retry').onclick=()=>openInstrument(item);
+  $('plan-retry').onclick=()=>openInstrument(item,true);
   if(!dialog.open)dialog.showModal();dialog.scrollTop=0;
-  for(const [section,target,render] of [['quote',qBox,renderQuote],['context',cBox,renderContext]]){
-    read(section,item.code,request.signal).then(data=>{
-      if(request!==active)return;
-      target.replaceChildren();if(data.stale)target.append(el('p','來源更新失敗，以下為快取資料。'));
-      render(target,data,item,request);
-    }).catch(err=>{if(request===active)target.textContent=err.message;});
+  const overview=overviewReader?.(item.code,retry);
+  let stock=overview?.stock,daily=overview?.history,analysis,quote,quoteSettled=false,contextState='pending';
+  function showContextFallback(){
+    const message=contextState==='pending'?'正在載入基本面與走勢分析…':'進階分析暫時無法取得，可稍後按「重新查詢」。';
+    cBox.replaceChildren(el('p',message,'plan-note'));
+    if(quote)renderActivity(cBox,quote);
   }
+  function display(){
+    if(request!==active)return;
+    const next=combineQuote(item,stock,daily,analysis);
+    if(!next){
+      if(quoteSettled)qBox.textContent='目前沒有可顯示的行情，請稍後重新查詢。';
+      return;
+    }
+    quote=next;
+    const fragment=document.createDocumentFragment();
+    if(quote.stale||overview?.stale)fragment.append(el('p','部分資料來自快取，請留意行情日期。','plan-note'));
+    renderQuote(fragment,quote,item,request);
+    qBox.replaceChildren(fragment);
+    if(contextState!=='ready')showContextFallback();
+  }
+  display();
+  overview?.daily.then(result=>{
+    if(result&&result!==daily){daily=result;display();}
+  });
+  overview?.quote?.then(result=>{if(result){stock=result;display();}});
+  read('quote',item.code,request.signal).then(data=>{
+    if(request!==active)return;
+    analysis=data;quoteSettled=true;display();
+  }).catch(()=>{
+    if(request!==active)return;
+    analysis=null;quoteSettled=true;display();
+  });
+  read('context',item.code,request.signal).then(data=>{
+    if(request!==active)return;
+    const fragment=document.createDocumentFragment();
+    if(data.stale)fragment.append(el('p','來源更新失敗，以下為快取資料。','plan-note'));
+    renderContext(fragment,data);
+    contextState='ready';
+    cBox.replaceChildren(fragment);
+  }).catch(()=>{
+    if(request!==active)return;
+    contextState='failed';showContextFallback();
+  });
 }
 function renderQuote(box,q,item,request){
   $('instrument-title').textContent=[q.name,q.code].filter(Boolean).join(' ');
   const hero=el('section',null,'plan-hero');
-  hero.append(el('small',(q.market==='otc'?'上櫃':'上市')+' · '+(q.etf?'ETF':'個股')+' · '+(q.priceType||'行情')),
-    el('strong',fmt(q.price)+' 元'),el('span',[q.date,q.time,q.source].filter(Boolean).join('　')));
-  const last=q.bars?.at(-1)||{};
-  hero.append(metrics([['開盤',fmt(last.open)],['最高',fmt(last.high)],['最低',fmt(last.low)],['日線日期',last.date]]));box.append(hero);
+  hero.append(el('small',(q.market==='otc'?'上櫃':q.market==='tse'?'上市':'台股')+' · '+(q.etf?'ETF':'個股')+' · '+(q.priceType||'行情')),
+    el('strong',Number.isFinite(q.price)?fmt(q.price)+' 元':'暫無成交價'),el('span',[q.date,q.time,q.source].filter(Boolean).join('　')));
+  const last=q.session||{};
+  hero.append(metrics([['開盤',fmt(last.open)],['最高',fmt(last.high)],['最低',fmt(last.low)],['資料日期',last.date]]));box.append(hero);
   const chart=block('K 線走勢'),tools=el('div',null,'plan-tools'),plot=el('div',null,'plan-plot');
-  let extended,chosen='day';
+  const days=q.dailyChart;
+  function showPeriod(key){
+    if(key==='day'){draw(plot,days);return;}
+    const grouped=aggregate(days,key);
+    if(grouped.length){
+      draw(plot,grouped);
+      plot.append(el('small','依可用日線彙整，首尾期間可能不完整。'));
+    }else plot.textContent='正在讀取歷史 K 線…';
+    request.chart??=read('chart',item.code,request.signal);
+    request.chart.then(history=>{
+      if(request!==active||request.period!==key||!plot.isConnected)return;
+      const bars=candles(history[key]);
+      if(!bars.length)throw Error('缺少歷史資料');
+      draw(plot,bars);
+      plot.append(el('small',[history.source,history.approximate?'近似歷史資料':'',history.stale?'快取':''].filter(Boolean).join(' · ')));
+    }).catch(()=>{
+      request.chart=null;
+      if(!grouped.length&&request===active&&request.period===key)plot.textContent='此期間暫無 K 線資料';
+    });
+  }
+  request.period??='day';
   for(const [key,label] of [['day','日 K'],['week','週 K'],['month','月 K']]){
-    const b=el('button',label,'outline');b.type='button';b.setAttribute('aria-pressed',String(key==='day'));tools.append(b);
-    b.onclick=async()=>{
-      chosen=key;for(const btn of tools.children)btn.setAttribute('aria-pressed',String(btn===b));
-      if(key==='day'){draw(plot,q.dailyChart||q.bars);return;}
-      plot.textContent='讀取歷史 K 線…';
-      try{extended??=read('chart',item.code,request.signal);const history=await extended;
-        if(chosen!==key||request!==active)return;draw(plot,history[key]);
-        plot.append(el('small',[history.source,history.approximate?'近似歷史資料':'',history.stale?'快取':''].filter(Boolean).join(' · ')));
-      }catch(err){extended=null;if(chosen===key&&request===active)plot.textContent=err.message;}
+    const b=el('button',label,'outline');b.type='button';b.setAttribute('aria-pressed',String(request.period===key));tools.append(b);
+    b.onclick=()=>{
+      request.period=key;
+      for(const btn of tools.children)btn.setAttribute('aria-pressed',String(btn===b));
+      showPeriod(key);
     };
   }
-  draw(plot,q.dailyChart||q.bars);chart.append(tools,plot);box.append(chart);
+  showPeriod(request.period);chart.append(tools,plot);box.append(chart);
   if(!q.plan)return;
   const p=q.plan,levels=block('技術觀察價位');
   levels.append(el('p',p.status),metrics([['支撐',fmt(p.support)],['停損參考',fmt(p.stop)],['第一目標',fmt(p.target)],['第二目標',fmt(p.secondTarget)]]));
@@ -102,7 +201,7 @@ export async function loadScreen(){
   }catch(err){cards.replaceChildren();$('screen-stats').replaceChildren();status.textContent=err.message;}
   finally{screening=false;btn.disabled=false;}
 }
-$('instrument-dialog').addEventListener('close',()=>{active?.abort();active=null;});
+$('instrument-dialog')?.addEventListener('close',()=>{active?.abort();active=null;});
 if($('screen-refresh'))$('screen-refresh').onclick=loadScreen;
 if($('plan-lookup'))$('plan-lookup').onsubmit=event=>{
   event.preventDefault();openInstrument({code:$('plan-code').value.trim().toUpperCase()});

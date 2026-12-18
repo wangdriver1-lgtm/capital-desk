@@ -1,13 +1,20 @@
 const histories=new Map();
 export async function history(code){
-  if(histories.has(code))return histories.get(code);
+  if(!histories.has(code)){
+    const job=loadHistory(code).catch(error=>{histories.delete(code);throw error;});
+    histories.set(code,job);
+  }
+  return histories.get(code);
+}
+async function loadHistory(code){
   const start=new Date(Date.now()-370*86400000).toISOString().slice(0,10);
   const query=new URLSearchParams({dataset:'TaiwanStockPrice',data_id:code,start_date:start});
   const r=await fetch('https://api.finmindtrade.com/api/v4/data?'+query,{credentials:'omit',signal:AbortSignal.timeout(15000)});
   const data=await r.json();
   if(!r.ok||!Array.isArray(data.data)||!data.data.length)throw Error('此商品歷史資料暫不可用。');
   const bars=data.data.filter(x=>x.stock_id===code&&x.close>0&&x.min>0&&x.max>0&&x.open>0).map(x=>({date:x.date,open:x.open,high:x.max,low:x.min,close:x.close,volume:x.Trading_Volume}));
-  histories.set(code,bars);return bars;
+  if(!bars.length)throw Error('此商品歷史資料暫不可用。');
+  return bars;
 }
 function aggregate(bars,monthly){
   const result=new Map();

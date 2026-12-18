@@ -1,4 +1,4 @@
-import {openInstrument,loadScreen,setPlannerReader} from './planner.js';
+import {openInstrument,loadScreen,setPlannerReader,setOverviewReader} from './planner.js';
 import {initMonitor} from './monitor-ui.js';
 import {initAccountUI} from './account-ui.js';
 import {initPaperUI} from './paper-ui.js';
@@ -9,7 +9,7 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const defaults=[['2330','台積電'],['2317','鴻海'],['2454','聯發科'],['2308','台達電'],['2881','富邦金'],['0050','元大台灣50']];
 const empty=([code,name])=>({code,name,price:null,reference:null,open:null,high:null,low:null,volume:null,date:null,quoteTime:null});
 let stocks=defaults.map(empty),selected='2330',indices=[],range=20,loading=false,snapshot=null,logs=[],lastError=null;
-const history=new Map(),historyPending=new Set(),historyErrors=new Map();
+const history=new Map(),historyPending=new Map(),historyErrors=new Map();
 try{const saved=JSON.parse(localStorage.getItem('public-market-watchlist'));if(Array.isArray(saved)&&saved.length&&saved.length<=30&&saved.every(s=>Array.isArray(s)&&/^[0-9A-Z]{4,6}$/.test(s[0])&&typeof s[1]==='string')){stocks=saved.map(empty);selected=stocks[0].code;}}catch{}
 const nf=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const fmt=n=>n==null?'—':nf.format(n),signed=n=>n==null?'—':`${n>=0?'+':''}${n.toFixed(2)}`;
@@ -38,7 +38,41 @@ const grid=Array.from({length:5},(_,i)=>{const yy=top+i*ph/4;return `<line x1="$
 const labelIndices=[...new Set([0,Math.floor((points.length-1)/2),points.length-1])];
 $('#chart').innerHTML=`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${points[0].date} 至 ${points.at(-1).date} 官方每日收盤價"><defs><linearGradient id="area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".15"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>${grid}<path d="${path} L${coords.at(-1)[0]},${h-bottom} L${left},${h-bottom} Z" fill="url(#area)"/><path d="${path}" fill="none" stroke="${color}" stroke-width="1.8"/>${coords.map((p,i)=>`<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="${color}"><title>${points[i].date} 收盤 ${fmt(points[i].close)}</title></circle>`).join('')}${labelIndices.map(i=>`<text x="${coords[i][0]}" y="${h-5}" text-anchor="${i===0?'start':i===points.length-1?'end':'middle'}" font-size="9" fill="#91a080">${points[i].date.slice(5)}</text>`).join('')}</svg>`;
 text($('#chart-badge'),error||item.stale?'日資料快取':'官方日成交');text($('#history-caption'),`${points[0].date} 至 ${points.at(-1).date}，共 ${points.length} 個交易日；每日收盤價。${error?'更新失敗，保留上次走勢。':item.warning||''}`);}
-async function loadHistory(code,force=false){const old=history.get(code);if(historyPending.has(code)||(!force&&old&&Date.now()-old.received<600000))return;historyPending.add(code);if(code===selected)drawChart();try{const result=await api(`history?symbol=${encodeURIComponent(code)}`);history.set(code,{...result,received:Date.now()});historyErrors.delete(code);if(result.stale)historyErrors.set(code,result.warning);}catch(err){historyErrors.set(code,err.message);log(`${code} 日成交走勢暫時無法更新`);}finally{historyPending.delete(code);if(selected===code)drawChart();}}
+function loadHistory(code,force=false){
+  if(historyPending.has(code))return historyPending.get(code);
+  const old=history.get(code);
+  if(!force&&old&&Date.now()-old.received<600000)return Promise.resolve(old);
+  if(code===selected)drawChart();
+  const task=api('history?symbol='+encodeURIComponent(code)).then(result=>{
+    history.set(code,{...result,received:Date.now()});
+    historyErrors.delete(code);
+    if(result.stale)historyErrors.set(code,result.warning);
+    return result;
+  }).catch(err=>{
+    historyErrors.set(code,err.message);
+    log(code+' 日成交走勢暫時無法更新');
+    return old;
+  }).finally(()=>{
+    historyPending.delete(code);
+    if(selected===code)drawChart();
+  });
+  historyPending.set(code,task);
+  return task;
+}
+
+// Only use market snapshots here. Order and fill prices are not current quotes.
+setOverviewReader((code,retry)=>{
+  const stock=stocks.find(s=>s.code===code);
+  const daily=stock?loadHistory(code,retry&&historyErrors.has(code))
+    :api('history?symbol='+encodeURIComponent(code)).catch(()=>null);
+  const quote=(!stock?.date||stock.unavailable||retry)
+    ?api('quotes?symbols='+encodeURIComponent(code)).then(r=>{
+      const row=r.quotes.find(q=>q.code===code);
+      return row&&{...row,unavailable:r.stale};
+    }).catch(()=>null)
+    :null;
+  return {stock,daily,quote,history:history.get(code),stale:!!(stock&&(lastError||snapshot?.stale||historyErrors.has(code)))};
+});
 function renderStatus(){text($('#fetch-time'),snapshot?stamp(snapshot.fetchedAt):'尚未取得');text($('#side-status'),lastError?'公開行情更新失敗':snapshot?.stale?'公開行情快取資料':snapshot?'免券商帳號公開行情':'正在載入公開行情');text($('#mode-label'),lastError?'行情更新失敗':'免券商帳號真實行情');text($('#quote-state'),loading?'正在查詢公開行情…':lastError?'更新失敗，30 秒後重試':snapshot?.stale?'更新失敗，保留來源快取':'每 30 秒查詢公開行情');
 text($('#notice-text'),lastError?`${lastError} ${snapshot?'目前保留上次資料，請留意原始行情時間。':'尚未取得真實報價，不會填入示範數據。'}`:snapshot?.stale?`${snapshot.warning} 請留意行情日期。`:`${snapshot?.missing?.length?`部分商品未回傳行情：${snapshot.missing.join('、')}。`:''}公開行情可能延遲，非券商逐筆即時串流；以各商品行情時間為準，盤後或休市顯示最近一筆資料。`);$('#notice-text').classList.toggle('data-error',!!lastError||!!snapshot?.stale);$('#refresh').disabled=loading;text($('#refresh'),loading?'查詢中…':'↻　更新行情');if(pages)pages.status();}
 async function refresh(manual=false){if(loading)return;loading=true;renderStatus();try{const requested=stocks.slice();const result=await api(`quotes?symbols=${requested.map(s=>s.code).join(',')}`);snapshot=result;indices=result.indices;for(const s of requested){const q=result.quotes.find(q=>q.code===s.code);if(q)Object.assign(s,q,{unavailable:false});else s.unavailable=true;}lastError=null;renderMetrics();renderList();renderDetail();if(manual||!logs.some(l=>l.message.startsWith('已取得')))log(result.stale?'來源暫時無法更新，使用上次真實快取':`已取得 ${result.quotes.length} 檔公開行情與 ${result.indices.length} 項指數`);if(manual)toast(result.stale?'顯示上次成功取得的資料':result.cached?'已讀取真實行情快取，來源每 30 秒查詢一次':'行情已更新');}catch(err){if(lastError!==err.message)log(err.message);lastError=err.message;}finally{loading=false;renderStatus();}loadHistory(selected,manual);}
