@@ -1,15 +1,19 @@
 import {mkdir,copyFile,writeFile,readFile} from 'node:fs/promises';
+import {buildPayload,validateBundle} from '../web-update.mjs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const output=path.join(root,'.data','public-pages');
 await mkdir(output,{recursive:true});
+const {version,signature}=JSON.parse(await readFile(path.join(root,'public-site/web-release.json'),'utf8'));
+const bundle=validateBundle({...await buildPayload(path.join(root,'dist'),version),signature});
+await writeFile(path.join(output,'desktop-web.json'),JSON.stringify(bundle));
 await copyFile(path.join(root,'public-site','minute-monitor.js'),path.join(output,'minute-monitor.js'));
 for(const asset of ['market.css','market.js','paper.js','public-runtime.js','profile.js'])await copyFile(path.join(root,'public-site',asset),path.join(output,asset));
-for(const asset of ['style.css','auth.css','app.js','account-ui.js','planner.js','monitor-ui.js','monitor-ranking.js','paper-ui.js'])await copyFile(path.join(root,'dist',asset),path.join(output,asset));
+for(const asset of ['tools.css','workspace-tools.js','style.css','auth.css','app.js','account-ui.js','planner.js','monitor-ui.js','monitor-ranking.js','paper-ui.js'])await copyFile(path.join(root,'dist',asset),path.join(output,asset));
 const html=await readFile(path.join(root,'dist/index.html'),'utf8');
-await writeFile(path.join(output,'index.html'),html.replace('<html lang','<html data-host="pages" lang').replaceAll('href="/','href="./').replace('src="/app.js"','src="./app.js"')
+await writeFile(path.join(output,'index.html'),html.replace('<html lang','<html data-host="pages" lang').replaceAll('href="/','href="./').replaceAll('src="/','src="./')
   .replaceAll('最新撮合量','分鐘成交量').replaceAll('撮合量（張）','分鐘成交量（張）').replaceAll('撮合張數','分鐘張數')
   .replaceAll('<th>成交時間','<th>分鐘起點').replace('監控清單由本機工作台共用。','清單儲存在此瀏覽器。')
   .replace('一次撮合可能包含多筆委託','每分鐘成交量包含該分鐘內所有成交')

@@ -2,6 +2,20 @@
 
 提供群益證券帳密登入驗證，也保留「繼續公開行情」訪客入口。看盤、勾選個股大量成交監控及模擬成交仍使用交易所公開資料；登入群益不會把這些資料自動切換成券商逐筆行情。模擬單不會送到群益。公開行情不需要 Python 或 SKCOM；群益登入需要。
 
+## 安裝與更新 Windows 本機版
+
+從 [GitHub 網頁](https://wangdriver1-lgtm.github.io/capital-desk/?public=1#monitor) 點上方「安裝 / 更新本機版」，或[下載最新版安裝程式](https://github.com/wangdriver1-lgtm/capital-desk/releases/latest/download/CapitalDesk-Setup.exe)。適用 Windows 64 位元。舊版第一次升級請執行安裝檔，建議避開監控時段。安裝會重啟背景服務，可能需要重新登入群益。公開安裝包不含群益 COM。
+
+從 v1.2.0 起，開啟 [本機工作台](http://127.0.0.1:8789/monitor) 時會檢查 GitHub 上的網頁版本。可點上方「檢查網頁更新」查看版本，有新版時按「立即更新網頁」。請先儲存尚未送出的設定。此操作只重載頁面，其他已開啟的分頁可手動重新整理。若要升級背景程式，請再執行最新安裝檔。
+
+工作台上方的 A− 和 A＋ 每次調整 10%，可選 80% 到 150%。點百分比回復 100%。公開版和本機版各自在目前瀏覽器記住字級。
+
+### 發布網頁更新（僅維護者）
+
+修改 dist 內的工作台檔案後，在持有發行金鑰的 Windows 電腦、專案根目錄執行 `node scripts/sign-web.mjs 1.2.1`（請改成下一個版本），再執行 `node --test`。將程式碼與 public-site/web-release.json 一同推至 main。Pages 建置會核對簽章並產生 desktop-web.json。只需更新公開版 public-site 內容時可沿用簽章。
+
+金鑰只存在 %LOCALAPPDATA%\CapitalDesk\Publisher，請離線備份，勿加入版本庫或安裝檔。更新僅支援 web-update.mjs 列出的工作台資源。若更改後端、登入流程、更新協定或信任的公鑰，請更新內建版本與 scripts/desktop.iss 並發行新的程式安裝檔。若已套用的網頁異常，可停止服務後移走 %LOCALAPPDATA%\CapitalDesk\Data\desktop-web.json，再啟動以載入內建版。其餘紀錄檔請保留。
+
 ## 啟動
 
 需要 Node.js 20 以上。在本資料夾執行：

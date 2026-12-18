@@ -20,7 +20,7 @@ archive = Path('.data/portable.zip')
 target = root.parent / 'CapitalDesk-Portable.exe'
 
 with ZipFile(archive, 'w', ZIP_DEFLATED, compresslevel=5) as out:
-    for name in ['server', 'broker-auth', 'auth', 'market-data', 'market-universe',
+    for name in ['server', 'web-update', 'broker-auth', 'auth', 'market-data', 'market-universe',
                  'volume-monitor', 'quote-workers', 'market-open-scheduler', 'monitor-preferences', 'paper-trading']:
         out.write(name + '.mjs')
     for path in Path('dist').iterdir():

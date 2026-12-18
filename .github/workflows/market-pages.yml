@@ -2,7 +2,7 @@ name: Public market website
 on:
   push:
     branches: [main]
-    paths: ['public-site/**', 'dist/**', 'scripts/build-pages.mjs', '.github/workflows/market-pages.yml']
+    paths: ['public-site/**', 'dist/**', 'web-update.mjs', 'scripts/build-pages.mjs', '.github/workflows/market-pages.yml']
   workflow_dispatch:
   schedule:
     - cron: '35 10 * * 1-5'

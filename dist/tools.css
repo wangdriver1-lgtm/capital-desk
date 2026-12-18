@@ -1,0 +1,29 @@
+.desk-tools,.desk-download,.desk-font,.desk-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.desk-tools{justify-content:space-between;background:#f1f7f4;border-bottom:1px solid #d4e3dc;padding:10px clamp(16px,3vw,36px);color:#38584f;font-size:.83rem}
+.desk-tools .desk-action,#web-dialog .desk-action{border:0;border-radius:8px;background:#08624f;color:white;text-decoration:none;padding:10px 16px;line-height:1.35;font-size:.94rem;font-weight:700;cursor:pointer}
+.desk-tools .desk-action:hover,#web-dialog .desk-action:hover{background:#124638}
+.desk-font{gap:0;margin-left:auto}
+.desk-font span{margin-right:10px}
+.desk-font button{background:white;color:#185440;font-size:.9rem;line-height:1.25;padding:8px 10px;min-width:42px;border:1px solid #b1c7bd;border-radius:0;cursor:pointer;font-weight:600}
+.desk-font button+button{border-left:0}
+.desk-font button:first-of-type{border-radius:8px 0 0 8px}
+.desk-font button:last-child{border-radius:0 8px 8px 0}
+.desk-font button:disabled{color:#87958e;cursor:default}
+.desk-font button:enabled:hover{background:#dcece3}
+#font-reset{min-width:4.5em;font-variant-numeric:tabular-nums}
+#web-dialog{margin:auto;font-size:1rem;line-height:1.7}
+#web-dialog p{font-size:1rem;line-height:1.7;margin:14px 0}
+#web-dialog footer{display:block;border-top:1px solid #dae5de;margin-top:20px;padding:15px 0 0;color:#4c6259;font-size:.9rem}
+#web-dialog a{color:#08624f;text-decoration:underline}
+.desk-actions{justify-content:flex-end}
+.auth-page .desk-tools{padding:0 0 16px;background:white;border:0}
+body:has(.sidebar) main>header{height:auto;min-height:64px;gap:10px;flex-wrap:wrap;padding-block:12px}
+.header-right,.account-controls{flex-wrap:wrap}
+.sidebar{overflow-y:auto}
+@media(max-width:700px){
+  .desk-tools{padding:10px 16px}
+  .desk-download{gap:6px}
+  .desk-download:has(#install-desktop){width:100%;justify-content:center}
+  #install-desktop{width:100%;text-align:center}
+  .desk-font{margin-left:0}
+}

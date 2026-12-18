@@ -1,6 +1,7 @@
 <!doctype html>
-<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台股公開行情工作台</title><link rel="stylesheet" href="./market.css"></head>
+<html data-host="pages" lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台股公開行情工作台</title><link rel="stylesheet" href="./market.css"><link rel="stylesheet" href="./tools.css"><script type="module" src="./workspace-tools.js"></script></head>
 <body><main><header><h1>台股公開行情工作台</h1><p>上市、上櫃股票與 ETF 的日成交行情</p></header>
+<div class="desk-tools" aria-label="工作台工具"></div>
 <section><h2>每日選股</h2><p id="screen" role="status">正在讀取名單…</p><div id="picks"></div></section>
 <section><h2>行情查詢</h2><label for="query">輸入股票名稱或代碼</label><input type="search" id="query" placeholder="例如 2330、台積電、0050"><p id="status" role="status">正在讀取行情…</p><div id="rows"></div><button id="more" hidden>顯示更多</button></section>
 <section><h2>我的模擬交易</h2><p>點選商品可用該筆收盤價練習買賣。紀錄只存在此瀏覽器設定檔，共用設定檔會看到同一份紀錄。清除網站資料會移除紀錄。</p><div id="ledger" aria-live="polite"></div></section>

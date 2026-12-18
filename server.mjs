@@ -1,3 +1,4 @@
+import {createWebUpdates} from './web-update.mjs';
 import http from 'node:http';
 import {scanGroups} from './quote-workers.mjs';
 import {spawn} from 'node:child_process';
@@ -14,7 +15,8 @@ const root=path.dirname(fileURLToPath(import.meta.url));
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8'};
 const routes={'/screen':'index.html','/planner.js':'planner.js','/':'index.html','/monitor':'index.html','/index.html':'index.html','/style.css':'style.css','/app.js':'app.js','/monitor-ui.js':'monitor-ui.js','/monitor-ranking.js':'monitor-ranking.js','/account-ui.js':'account-ui.js','/paper-ui.js':'paper-ui.js'};
 function json(res,status,body){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(body));}
-export function createServer({port=8787,market={...createMarketData(),allQuotes:options=>scanGroups(options,4),cardQuotes:options=>scanGroups(options,3)},monitor=new VolumeMonitor(),saveMonitor=async()=>{},initializeAllMarket=false,auth=new BrokerAuthService(),paper=new PaperTrading(),savePaper=async()=>{},autoStart=false,schedule=new MarketOpenScheduler({enabled:autoStart}),saveSchedule=async()=>{}}={}){
+export function createServer({port=8787,updates,market={...createMarketData(),allQuotes:options=>scanGroups(options,4),cardQuotes:options=>scanGroups(options,3)},monitor=new VolumeMonitor(),saveMonitor=async()=>{},initializeAllMarket=false,auth=new BrokerAuthService(),paper=new PaperTrading(),savePaper=async()=>{},autoStart=false,schedule=new MarketOpenScheduler({enabled:autoStart}),saveSchedule=async()=>{}}={}){
+  const readAsset=file=>updates?.asset(file)??readFile(path.join(root,'dist',file));
   let polling=false,generation=0,saveChain=Promise.resolve(),storageError=null,scanController=null,lastScanStarted=-Infinity,closed=false;
   function persist(){const data=structuredClone(monitor.serialize());saveChain=saveChain.then(()=>saveMonitor(data)).then(()=>{storageError=null;},()=>{storageError='紀錄寫入失敗，目前只保留於記憶體。';});return saveChain;}
   let scheduleSaveChain=Promise.resolve(),scheduleStorageError=null,manualStarting=false;
@@ -111,12 +113,26 @@ export function createServer({port=8787,market={...createMarketData(),allQuotes:
         json(res,404,{error:'找不到此帳號操作'});return;
       }catch(error){json(res,error.status||(error instanceof SyntaxError?400:500),{error:error.status?error.message:error instanceof SyntaxError?'請求 JSON 格式不正確':'帳號操作失敗，請稍後重試。'});return;}
     }
-    const publicAssets={'/login':'login.html','/login.js':'login.js','/auth.css':'auth.css','/style.css':'style.css'};
+    const publicAssets={'/tools.css':'tools.css','/workspace-tools.js':'workspace-tools.js','/login':'login.html','/login.js':'login.js','/auth.css':'auth.css','/style.css':'style.css'};
     if(process.env.CAPITAL_DESKTOP==='1')publicAssets['/desktop/open']='login.html';
     if(publicAssets[pathname]&&['GET','HEAD'].includes(req.method)){
-      const file=publicAssets[pathname],data=await readFile(path.join(root,'dist',file));res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-store'});res.end(req.method==='HEAD'?undefined:data);return;
+      const file=publicAssets[pathname],data=await readAsset(file);res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-store'});res.end(req.method==='HEAD'?undefined:data);return;
     }
     if(!user){if(['/','/monitor','/screen','/index.html'].includes(pathname)){res.writeHead(302,{Location:`/login?next=${encodeURIComponent(pathname==='/index.html'?'/':pathname)}`,'Cache-Control':'no-store'});res.end();}else json(res,401,{error:'請先選擇群益登入或公開行情訪客模式。'});return;}
+    if(pathname==='/api/web-update'){
+      if(!updates)return json(res,503,{error:'請先升級本機程式。'});
+      if(req.method!=='POST'||!allowedPost())return json(res,403,{error:'不允許的請求來源'});
+      let action;
+      try{
+        const body=await bodyJson();
+        action=body.action;
+        if(action==='check')return json(res,200,await updates.check());
+        if(action==='apply')return json(res,200,await updates.apply(body.version));
+        return json(res,400,{error:'無效操作'});
+      }catch{
+        return json(res,502,{current:updates.current(),error:action==='apply'?'無法套用，請重新檢查版本。':'無法取得或驗證 GitHub 網頁版本，請稍後再試。'});
+      }
+    }
     if(pathname==='/api/paper/events'&&req.method==='GET'){
       if(req.headers['sec-fetch-site']==='cross-site'){json(res,403,{error:'不允許跨站讀取'});return;}
       const code=url.searchParams.get('code'),instrument=paper.snapshot(user.id).watchlist.find(s=>s.code===code);
@@ -192,7 +208,7 @@ export function createServer({port=8787,market={...createMarketData(),allQuotes:
       if(pathname==='/api/quotes'){const symbols=url.searchParams.has('symbols')?url.searchParams.get('symbols').split(','):DEFAULT_SYMBOLS;json(res,200,await market.quotes(symbols));return;}
       if(pathname==='/api/history'){json(res,200,await market.history(url.searchParams.get('symbol')||''));return;}
       if(!routes[pathname]){json(res,404,{error:'找不到此頁面或 API'});return;}
-      const file=routes[pathname],data=await readFile(path.join(root,'dist',file));
+      const file=routes[pathname],data=await readAsset(file);
       res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-store'});res.end(req.method==='HEAD'?undefined:data);
     }catch(err){json(res,/代碼|1–30/.test(err.message)?400:502,{error:err.message});}
   });
@@ -229,7 +245,7 @@ async function startWorkspace({port,address,openRequested,openMonitor}){
   const paperFile=path.join(dataDirectory,'paper-trading.json');let savedPaper=null;
   try{savedPaper=JSON.parse(await readFile(paperFile,'utf8'));}catch(error){if(error.code!=='ENOENT')throw Error('模擬委託資料無法讀取，服務不會清除原紀錄。');}
   const savePaper=async data=>{await mkdir(dataDirectory,{recursive:true});await writeFile(paperFile+'.tmp',JSON.stringify(data),{encoding:'utf8',mode:0o600});await rename(paperFile+'.tmp',paperFile);};
-  const server=createServer({port,monitor:new VolumeMonitor({saved,selectedOnly:true}),saveMonitor,initializeAllMarket:true,auth,paper:new PaperTrading({saved:savedPaper}),savePaper,schedule:new MarketOpenScheduler({saved:savedSchedule}),saveSchedule});
+  const server=createServer({port,updates:await createWebUpdates(dataDirectory),monitor:new VolumeMonitor({saved,selectedOnly:true}),saveMonitor,initializeAllMarket:true,auth,paper:new PaperTrading({saved:savedPaper}),savePaper,schedule:new MarketOpenScheduler({saved:savedSchedule}),saveSchedule});
   server.listen(port,'127.0.0.1',()=>{
     console.log('Public market workspace: '+address+'/monitor');
     if(openRequested)openMonitor();
