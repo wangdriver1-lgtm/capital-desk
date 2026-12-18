@@ -23,8 +23,12 @@ function toast(message){text($('#toast'),message);$('#toast').classList.add('sho
 function log(message){logs.unshift({time:clock(),message});logs=logs.slice(0,3);$('#activity').replaceChildren(...logs.map(x=>{const row=document.createElement('div');row.className='activity-row';const time=document.createElement('span');time.className='activity-time';text(time,x.time);const msg=document.createElement('span');text(msg,x.message);row.append(time,document.createElement('i'),msg);return row;}));}
 async function api(path){let response;try{response=await workspaceFetch('/api/'+path,{signal:AbortSignal.timeout(30000)});}catch{throw Error('無法連接本機行情服務，請確認網路與服務是否運行。');}if(response.status===401){location.assign('/login?next='+encodeURIComponent(location.pathname==='/monitor'?'/monitor':'/'));throw Error('登入已到期，請重新登入。');}let data;try{data=await response.json();}catch{throw Error('本機行情服務未就緒，請從 start.ps1 啟動。');}if(!response.ok)throw Error(data.error||'行情來源暫時無法使用。');return data;}
 function renderMetrics(){const labels=[['t00','加權指數','TAIEX'],['o00','櫃買指數','TPEX'],['t13','電子類指數','ELECTRONICS'],['t17','金融保險指數','FINANCE']];$('#metrics').replaceChildren(...labels.map(([code,name,tag])=>{const s=indices.find(i=>i.code===code),c=change(s),card=document.createElement('article');card.className='metric';card.innerHTML=`<div class="metric-name">${name}<small>${tag}</small></div><div class="metric-value">${fmt(s?.price)}</div><div class="metric-change ${cls(c)}">${c==null?(pages?'未連線・指數不更新':'等待公開資料'):`${c>=0?'↗':'↘'} ${signed(c)}%`}</div><small class="quote-date"></small>`;text(card.querySelector('.quote-date'),s?.date?`${s.date} ${s.quoteTime||''}`:'來源：TWSE MIS');return card;}));}
-function renderList(){const query=$('#search').value.trim().toLowerCase();$('#stocks').replaceChildren(...stocks.filter(s=>(s.code+s.name).toLowerCase().includes(query)).map(s=>{const b=document.createElement('button');b.className=`stock-row ${s.code===selected?'selected':''}`;b.innerHTML=`<span><strong></strong><small></small></span><span class="stock-numbers ${cls(change(s))}"><strong>${fmt(s.price)}</strong><small>${s.unavailable?'來源暫缺':s.price==null?'暫無成交價':`${signed(change(s))}%`}</small></span>`;text(b.querySelector('strong'),s.name);text(b.querySelector('small'),s.code);b.onclick=()=>{selected=s.code;renderList();renderDetail();loadHistory(s.code);openInstrument(s);};return b;}));if(!$('#stocks').children.length)$('#stocks').innerHTML='<div class="empty">找不到符合的商品</div>';text($('#watch-count'),stocks.length);}
-function renderDetail(){const s=current(),c=change(s);text($('#stock-name'),s.name);text($('#stock-code'),s.code);if(pages)text(document.querySelector('.exchange'),s.market==='otc'?'TPEx':'TWSE');text($('#stock-price'),fmt(s.price));$('#stock-price').className=cls(c);text($('#stock-change'),s.price==null?'來源暫無最新成交價':s.reference==null?'漲跌參考價暫缺':`${signed(s.price-s.reference)} (${signed(c)}%)`);$('#stock-change').className=cls(c);text($('#quote-time'),s.date?`${s.date} ${s.quoteTime||'時間未提供'}${s.unavailable?'（來源暫缺，保留舊值）':''}`:'等待來源資料');
+function renderList(){const query=normalizeSearch($('#search').value);$('#stocks').replaceChildren(...stocks.filter(s=>matchScore(s,query)>=0).map(s=>{const b=document.createElement('button');b.className=`stock-row ${s.code===selected?'selected':''}`;b.innerHTML=`<span><strong></strong><small></small></span><span class="stock-numbers ${cls(change(s))}"><strong>${fmt(s.price)}</strong><small>${s.unavailable?'來源暫缺':s.price==null?'暫無成交價':`${signed(change(s))}%`}</small></span>`;text(b.querySelector('strong'),s.name);text(b.querySelector('small'),s.code);b.onclick=()=>{selected=s.code;renderList();renderDetail();loadHistory(s.code);openInstrument(s);};return b;}));if(query){
+  const find=document.createElement('button');find.type='button';find.className='find-more';
+  text(find,'＋ 搜尋全部商品並新增');find.onclick=()=>openAdd($('#search').value.trim());
+  $('#stocks').append(find);
+}text($('#watch-count'),stocks.length);}
+function renderDetail(){const s=current(),c=change(s);text($('#stock-name'),s.name);text($('#stock-code'),s.code);text($('.exchange'),s.exchange||(s.market==='otc'?'TPEx':s.market==='tse'?'TWSE':'—'));text($('#stock-price'),fmt(s.price));$('#stock-price').className=cls(c);text($('#stock-change'),s.price==null?'來源暫無最新成交價':s.reference==null?'漲跌參考價暫缺':`${signed(s.price-s.reference)} (${signed(c)}%)`);$('#stock-change').className=cls(c);text($('#quote-time'),s.date?`${s.date} ${s.quoteTime||'時間未提供'}${s.unavailable?'（來源暫缺，保留舊值）':''}`:'等待來源資料');
 $('#stock-stats').replaceChildren(...[['開盤',fmt(s.open)],['最高',fmt(s.high)],['最低',fmt(s.low)],['昨收參考',fmt(s.reference)],['累計成交量',s.volume==null?'—':`${s.volume.toLocaleString()} 張`],['行情日期',s.date||'等待回報']].map(([k,v])=>{const d=document.createElement('div');d.className='stat';const b=document.createElement('b');text(b,v);d.append(k,b);return d;}));$('#official-stock').href=`https://mis.twse.com.tw/stock/fibest.jsp?stock=${encodeURIComponent(s.code)}`;drawChart();}
 function drawChart(){const item=history.get(selected),error=historyErrors.get(selected);if(!item){$('#chart').innerHTML=`<div class="empty-chart">${error?'官方日成交資料暫時無法載入':'正在讀取官方日成交資料…'}</div>`;text($('#history-caption'),error||'走勢顯示實際每日收盤價，不產生模擬資料。');return;}
 const points=item.points.slice(-range);if(!points.length){$('#chart').innerHTML='<div class="empty-chart">此商品尚無日成交資料</div>';return;}
@@ -37,15 +41,140 @@ text($('#chart-badge'),error||item.stale?'日資料快取':'官方日成交');te
 async function loadHistory(code,force=false){const old=history.get(code);if(historyPending.has(code)||(!force&&old&&Date.now()-old.received<600000))return;historyPending.add(code);if(code===selected)drawChart();try{const result=await api(`history?symbol=${encodeURIComponent(code)}`);history.set(code,{...result,received:Date.now()});historyErrors.delete(code);if(result.stale)historyErrors.set(code,result.warning);}catch(err){historyErrors.set(code,err.message);log(`${code} 日成交走勢暫時無法更新`);}finally{historyPending.delete(code);if(selected===code)drawChart();}}
 function renderStatus(){text($('#fetch-time'),snapshot?stamp(snapshot.fetchedAt):'尚未取得');text($('#side-status'),lastError?'公開行情更新失敗':snapshot?.stale?'公開行情快取資料':snapshot?'免券商帳號公開行情':'正在載入公開行情');text($('#mode-label'),lastError?'行情更新失敗':'免券商帳號真實行情');text($('#quote-state'),loading?'正在查詢公開行情…':lastError?'更新失敗，30 秒後重試':snapshot?.stale?'更新失敗，保留來源快取':'每 30 秒查詢公開行情');
 text($('#notice-text'),lastError?`${lastError} ${snapshot?'目前保留上次資料，請留意原始行情時間。':'尚未取得真實報價，不會填入示範數據。'}`:snapshot?.stale?`${snapshot.warning} 請留意行情日期。`:`${snapshot?.missing?.length?`部分商品未回傳行情：${snapshot.missing.join('、')}。`:''}公開行情可能延遲，非券商逐筆即時串流；以各商品行情時間為準，盤後或休市顯示最近一筆資料。`);$('#notice-text').classList.toggle('data-error',!!lastError||!!snapshot?.stale);$('#refresh').disabled=loading;text($('#refresh'),loading?'查詢中…':'↻　更新行情');if(pages)pages.status();}
-async function refresh(manual=false){if(loading)return;loading=true;renderStatus();try{const result=await api(`quotes?symbols=${stocks.map(s=>s.code).join(',')}`);snapshot=result;indices=result.indices;for(const s of stocks){const q=result.quotes.find(q=>q.code===s.code);if(q)Object.assign(s,q,{unavailable:false});else s.unavailable=true;}lastError=null;renderMetrics();renderList();renderDetail();if(manual||!logs.some(l=>l.message.startsWith('已取得')))log(result.stale?'來源暫時無法更新，使用上次真實快取':`已取得 ${result.quotes.length} 檔公開行情與 ${result.indices.length} 項指數`);if(manual)toast(result.stale?'顯示上次成功取得的資料':result.cached?'已讀取真實行情快取，來源每 30 秒查詢一次':'行情已更新');}catch(err){if(lastError!==err.message)log(err.message);lastError=err.message;}finally{loading=false;renderStatus();}loadHistory(selected,manual);}
+async function refresh(manual=false){if(loading)return;loading=true;renderStatus();try{const requested=stocks.slice();const result=await api(`quotes?symbols=${requested.map(s=>s.code).join(',')}`);snapshot=result;indices=result.indices;for(const s of requested){const q=result.quotes.find(q=>q.code===s.code);if(q)Object.assign(s,q,{unavailable:false});else s.unavailable=true;}lastError=null;renderMetrics();renderList();renderDetail();if(manual||!logs.some(l=>l.message.startsWith('已取得')))log(result.stale?'來源暫時無法更新，使用上次真實快取':`已取得 ${result.quotes.length} 檔公開行情與 ${result.indices.length} 項指數`);if(manual)toast(result.stale?'顯示上次成功取得的資料':result.cached?'已讀取真實行情快取，來源每 30 秒查詢一次':'行情已更新');}catch(err){if(lastError!==err.message)log(err.message);lastError=err.message;}finally{loading=false;renderStatus();}loadHistory(selected,manual);}
 function showSources(){$('#settings').showModal();}
 ['#settings-nav','#connect-top','#source-details','#setup-guide'].forEach(id=>$(id).onclick=showSources);
 $$('[data-close]').forEach(b=>b.onclick=()=>document.getElementById(b.dataset.close).close());
 $('#stock-name').onclick=()=>openInstrument(current());
 $('#search').oninput=renderList;
 $$('[data-range]').forEach(b=>b.onclick=()=>{range=Number(b.dataset.range);$$('[data-range]').forEach(n=>n.classList.toggle('selected',n===b));drawChart();});
-$('#add-stock').onclick=()=>{text($('#add-error'),'');$('#new-code').value='';$('#add-dialog').showModal();};
-$('#add-form').onsubmit=async e=>{e.preventDefault();const code=$('#new-code').value.trim().toUpperCase();if(stocks.some(s=>s.code===code)){text($('#add-error'),'此商品已在自選清單中。');return;}if(stocks.length>=30){text($('#add-error'),'最多可加入 30 檔商品。');return;}$('#add-submit').disabled=true;try{const result=await api(`quotes?symbols=${encodeURIComponent(code)}`),quote=result.quotes.find(q=>q.code===code);if(!quote)throw Error(pages?'公開行情清單中查無此代碼。':'查無此上市股票或 ETF，請確認代碼。');stocks.push({...quote,unavailable:false});selected=code;try{localStorage.setItem('public-market-watchlist',JSON.stringify(stocks.map(s=>[s.code,s.name])));}catch{}$('#add-dialog').close();renderList();renderDetail();loadHistory(code);log(`已加入 ${code} ${quote.name}`);refresh();}catch(err){text($('#add-error'),err.message);}finally{$('#add-submit').disabled=false;}};
+
+function normalizeSearch(value){
+  return value.normalize('NFKC').toUpperCase().replaceAll('臺','台').replace(/\s+/g,'');
+}
+function matchScore(item,query){
+  const code=item.code,name=normalizeSearch(item.name);
+  if(query===code||query===name)return 0;
+  if(code.startsWith(query)||name.startsWith(query))return 1;
+  if((code+name).includes(query)||(name+code).includes(query))return 2;
+  const mixed=query.match(/^(\d+)(\D.*)$/);
+  if(mixed&&code.includes(mixed[1])&&name.includes(mixed[2]))return 2;
+  // Allow skipped characters in names, but keep numeric searches contiguous.
+  if(/^\d+$/.test(query))return -1;
+  let i=0;
+  for(const c of name)if(c===query[i])i++;
+  return i===query.length?3:-1;
+}
+const addDialog=$('#add-dialog'),input=$('#new-code'),choices=$('#add-choices'),submit=$('#add-submit');
+let catalogTask,listing,searchFailed=false,adding=false;
+function loadListing(){
+  if(!catalogTask){
+    searchFailed=false;
+    catalogTask=api('instruments').then(data=>{listing=data;}).catch(()=>{
+      searchFailed=true;
+      catalogTask=null;
+    });
+  }
+  return catalogTask;
+}
+function searchItems(query){
+  if(!query||!listing)return [];
+  return listing.instruments.map(item=>({item,rank:matchScore(item,query)}))
+    .filter(r=>r.rank>=0).sort((a,b)=>a.rank-b.rank||a.item.code.localeCompare(b.item.code));
+}
+function showChoices(){
+  const query=normalizeSearch(input.value);
+  const matches=searchItems(query);
+  const status=$('#add-status');
+  choices.replaceChildren();
+  $('#add-upgrade').hidden=!searchFailed||!!pages;
+  if(searchFailed){text(status,'清單暫時無法載入，仍可輸入完整代碼查詢。');return;}
+  if(!listing){text(status,'正在載入商品清單…');return;}
+  const prefix=listing.partial?'部分清單暫缺。':'';
+  if(!query){text(status,prefix+'可輸入部分代碼或名稱，例如 528、宜鼎。');return;}
+  if(!matches.length){text(status,prefix+'找不到符合的商品，請換個關鍵字或輸入完整代碼。');return;}
+  text(status,prefix+'找到 '+matches.length+' 檔'+(matches.length>20?'，顯示前 20 檔':'')+'，點選即可加入。');
+  for(const {item} of matches.slice(0,20)){
+    const saved=stocks.some(s=>s.code===item.code);
+    const row=document.createElement('button');
+    row.type='button';
+    row.disabled=saved||adding;
+    row.dataset.code=item.code;
+    for(const part of [item.code,item.name,item.market==='otc'?'上櫃':'上市',saved?'已加入':'＋ 加入']){
+      const span=document.createElement('span');text(span,part);row.append(span);
+    }
+    row.onclick=()=>addItem(item.code,item);
+    choices.append(row);
+  }
+  choices.scrollTop=0;
+}
+function openAdd(value=''){
+  text($('#add-error'),'');
+  input.value=value;
+  addDialog.showModal();
+  input.focus();
+  loadListing().then(showChoices);
+  showChoices();
+}
+$('#add-stock').onclick=()=>openAdd($('#search').value.trim());
+input.oninput=()=>{text($('#add-error'),'');showChoices();};
+input.onkeydown=e=>{
+  if(e.key==='ArrowDown'&&!e.isComposing){e.preventDefault();choices.querySelector('button:enabled')?.focus();}
+};
+choices.onkeydown=e=>{
+  if(!['ArrowUp','ArrowDown'].includes(e.key))return;
+  e.preventDefault();
+  const buttons=[...choices.querySelectorAll('button:enabled')],i=buttons.indexOf(e.target);
+  if(e.key==='ArrowUp')(buttons[i-1]||input).focus();
+  else buttons[i+1]?.focus();
+};
+async function addItem(code,item){
+  if(adding||!addDialog.open)return;
+  const error=$('#add-error');
+  if(stocks.some(s=>s.code===code)){text(error,'此商品已在自選清單中。');return;}
+  if(stocks.length>=30){text(error,'最多可加入 30 檔商品。');return;}
+  adding=submit.disabled=input.disabled=true;
+  text(error,'');
+  text(submit,'正在查詢…');
+  const signal=new AbortController();
+  addDialog.addEventListener('close',()=>signal.abort(),{once:true});
+  try{
+    let quote;
+    try{
+      const result=await api('quotes?symbols='+encodeURIComponent(code));
+      quote=result.quotes.find(q=>q.code===code);
+    }catch(err){if(!item)throw err;}
+    if(signal.signal.aborted||!addDialog.open)return;
+    if(!quote&&!item)throw Error('查無此代碼或行情暫缺，請確認代碼及本機程式版本。');
+    const stock=quote?{...quote,unavailable:false}:{...empty([code,item.name]),market:item.market,unavailable:true};
+    stocks.push(stock);
+    selected=code;
+    try{localStorage.setItem('public-market-watchlist',JSON.stringify(stocks.map(s=>[s.code,s.name])));}catch{}
+    $('#search').value='';
+    addDialog.close();
+    renderList();renderDetail();loadHistory(code);
+    const message='已加入 '+code+' '+stock.name+(quote?'':'，行情暫缺，稍後再更新。');
+    toast(message);log(message);refresh();
+  }catch(err){text(error,err.message);}
+  finally{adding=submit.disabled=input.disabled=false;text(submit,'查詢並加入');}
+}
+$('#add-form').onsubmit=async e=>{
+  e.preventDefault();
+  const query=normalizeSearch(input.value);
+  if(!query||adding)return;
+  if(!/^[0-9]{4,6}[A-Z]?$/.test(query))await catalogTask;
+  if(!addDialog.open||query!==normalizeSearch(input.value))return;
+  const matches=searchItems(query);
+  const exact=matches.filter(r=>r.rank===0);
+  if(/^\d{4,6}[A-Z]?$/.test(query)&&query.length<=6){
+    await addItem(query,exact.find(r=>r.item.code===query)?.item);
+  }else if(exact.length===1||matches.length===1){
+    await addItem(matches[0].item.code,matches[0].item);
+  }else{
+    text($('#add-error'),matches.length?'請點選要加入的商品。':'請輸入有效的商品代碼或名稱。');
+  }
+};
+
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)&&!document.querySelector('dialog[open]')){e.preventDefault();$('#search').focus();}});
 renderMetrics();renderList();renderDetail();text($('#clock'),clock());setInterval(()=>text($('#clock'),clock()),1000);log('免券商帳號看盤已啟動，正在查詢公開資料');refresh();loadHistory(selected);if(!pages)setInterval(()=>{if(!document.hidden)refresh();},30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
 const monitorUI=initMonitor({toast,fetch:workspaceFetch,pages});

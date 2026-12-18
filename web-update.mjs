@@ -2,7 +2,7 @@ import {verify, randomUUID} from 'node:crypto';
 import {readFile, mkdir, rename, writeFile, rm} from 'node:fs/promises';
 import path from 'node:path';
 
-export const bundledVersion='1.2.0';
+export const bundledVersion='1.2.1';
 export const assets=['index.html','style.css','auth.css','workspace-tools.js','tools.css','app.js',
   'account-ui.js','planner.js','monitor-ui.js','monitor-ranking.js','paper-ui.js'];
 const publicKey='-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA+FUK1fOO2SxQpFgWMFd9AU+X2wmci/877xYBkgn5ynE=\n-----END PUBLIC KEY-----';

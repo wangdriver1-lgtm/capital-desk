@@ -27,6 +27,7 @@ export async function planner(section,code,signal){
 async function dispatch(path,options){
   const url=new URL(path,location.origin),body=options.body?JSON.parse(options.body):{},roster=await catalog(),s=settings();
   const instruments=codes=>codes.map(c=>roster.get(c)).filter(Boolean).map(instrument);
+  if(url.pathname==='/api/instruments')return {instruments:[...roster.values()].map(instrument)};
   if(url.pathname==='/api/quotes'){
     const symbols=url.searchParams.get('symbols').split(',');
     return {quotes:symbols.map(c=>roster.get(c)).filter(Boolean).map(daily),indices:[],missing:symbols.filter(c=>!roster.has(c)),fetchedAt:new Date().toISOString()};

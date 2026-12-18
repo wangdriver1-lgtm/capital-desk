@@ -205,6 +205,7 @@ export function createServer({port=8787,updates,market={...createMarketData(),al
         json(res,200,await market.planner(url.searchParams.get('section'),url.searchParams.get('code')));return;
       }
       if(pathname==='/api/monitor'){json(res,200,monitorState(url.searchParams.get('export')==='1'?5000:300,user.id));return;}
+      if(pathname==='/api/instruments'){json(res,200,await market.instruments());return;}
       if(pathname==='/api/quotes'){const symbols=url.searchParams.has('symbols')?url.searchParams.get('symbols').split(','):DEFAULT_SYMBOLS;json(res,200,await market.quotes(symbols));return;}
       if(pathname==='/api/history'){json(res,200,await market.history(url.searchParams.get('symbol')||''));return;}
       if(!routes[pathname]){json(res,404,{error:'找不到此頁面或 API'});return;}

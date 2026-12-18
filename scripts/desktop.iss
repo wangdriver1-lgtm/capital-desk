@@ -1,7 +1,7 @@
 [Setup]
 AppId=CapitalDesk.Desktop
 AppName=Capital Desk
-AppVersion=1.2.0
+AppVersion=1.2.1
 AppPublisher=Capital Desk
 DefaultDirName={localappdata}\Programs\CapitalDesk
 PrivilegesRequired=lowest

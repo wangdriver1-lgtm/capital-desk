@@ -18,7 +18,7 @@ await writeFile(path.join(output,'index.html'),html.replace('<html lang','<html 
   .replaceAll('<th>成交時間','<th>分鐘起點').replace('監控清單由本機工作台共用。','清單儲存在此瀏覽器。')
   .replace('一次撮合可能包含多筆委託','每分鐘成交量包含該分鐘內所有成交')
   .replace('</nav>','<a class="nav" href="./quotes.html">全部商品查詢</a></nav>')
-  .replace('臺灣證券交易所 MIS','交易所日行情快照').replace('每 30 秒查詢一次','依資料日期更新').replace('上市股票與 ETF','上市、上櫃股票與 ETF'));
+  .replace('臺灣證券交易所 MIS','交易所日行情快照').replace('每 30 秒查詢一次','依資料日期更新').replace('日走勢：證交所與櫃買中心個股日成交資訊','日走勢：FinMind'));
 const quick=await readFile(path.join(root,'public-site/index.html'),'utf8');
 await writeFile(path.join(output,'quotes.html'),quick.replace('<header>','<header><a style="color:white" href="./">返回工作台</a>'));
 const endpoints=[
